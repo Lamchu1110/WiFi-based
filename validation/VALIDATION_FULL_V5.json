@@ -1,0 +1,155 @@
+{
+  "date": "2026-11-30",
+  "version": 5,
+  "status": "implementation_verified_no_full_benchmark",
+  "tests": {
+    "unit_and_regression": 31,
+    "status": "PASS",
+    "log": "validation/regression_20261130_214133_2616.log"
+  },
+  "original_baseline": {
+    "upstream_commit": "854ca8eebc2dd7c5ec7bb1cb9a12da0f1f850cd7",
+    "tested_seed_mode_pairs": 4,
+    "max_forward_error": 0.0,
+    "gradient_tensors_matched": 95,
+    "same_bytes_as_author": false,
+    "log": "validation/upstream_parity_20261130.log"
+  },
+  "real_preflight": {
+    "suite": "runs_full_proposal/preflight_wipose_develop_20261130_214539_626024",
+    "models": [
+      {
+        "variant": "original",
+        "input_shape": [
+          2,
+          8,
+          9,
+          30,
+          5
+        ],
+        "output_shape": [
+          2,
+          8,
+          18,
+          2
+        ],
+        "loss": 0.30075323581695557,
+        "components": {
+          "L_mse": 0.30075323581695557
+        },
+        "params": 6174484,
+        "backward": "pass",
+        "optimizer_steps": 0,
+        "aux_scale_checked": 0.0,
+        "frame_source": "train only"
+      },
+      {
+        "variant": "pose_tcn",
+        "input_shape": [
+          2,
+          8,
+          9,
+          30,
+          5
+        ],
+        "output_shape": [
+          2,
+          8,
+          18,
+          2
+        ],
+        "loss": 0.30075323581695557,
+        "components": {
+          "L_mse": 0.30075323581695557
+        },
+        "params": 6423764,
+        "backward": "pass",
+        "optimizer_steps": 0,
+        "aux_scale_checked": 0.0,
+        "frame_source": "train only"
+      },
+      {
+        "variant": "kinematic",
+        "input_shape": [
+          2,
+          8,
+          9,
+          30,
+          5
+        ],
+        "output_shape": [
+          2,
+          8,
+          18,
+          2
+        ],
+        "loss": 0.3754488527774811,
+        "components": {
+          "L_mse": 0.30075323581695557,
+          "L_bone": 0.5234910249710083,
+          "L_smooth": 0.3067314028739929,
+          "L_sym": 0.350496768951416
+        },
+        "params": 6174484,
+        "backward": "pass",
+        "optimizer_steps": 0,
+        "aux_scale_checked": 1.0,
+        "frame_source": "train only"
+      },
+      {
+        "variant": "full",
+        "input_shape": [
+          2,
+          8,
+          9,
+          30,
+          5
+        ],
+        "output_shape": [
+          2,
+          8,
+          18,
+          2
+        ],
+        "loss": 0.3754488527774811,
+        "components": {
+          "L_mse": 0.30075323581695557,
+          "L_bone": 0.5234910249710083,
+          "L_smooth": 0.3067314028739929,
+          "L_sym": 0.350496768951416
+        },
+        "params": 6423764,
+        "backward": "pass",
+        "optimizer_steps": 0,
+        "aux_scale_checked": 1.0,
+        "frame_source": "train only"
+      }
+    ]
+  },
+  "real_pilot": {
+    "suite": "runs_full_proposal/pilot_wipose_develop_20261130_214234_073258",
+    "status": "complete",
+    "epochs": 2,
+    "seeds": [
+      0
+    ],
+    "train_windows": 32,
+    "validation_windows": 16,
+    "frames_per_window": 8,
+    "device": "GTX 1650 Ti",
+    "precision": "fp32",
+    "test_evaluated": false,
+    "accuracy_claim": null
+  },
+  "final_resume_smoke": {
+    "status": "PASS",
+    "synthetic": true,
+    "log": "validation/final_resume_smoke_20261130.log"
+  },
+  "limits": [
+    "MM-Fi full forward/backward and unit conversion tested on synthetic data, not a real MM-Fi benchmark",
+    "WiPose sequence IDs inferred from explicit release filename schema; no timestamp or subject claim",
+    "No 50-epoch or three-seed v5 accuracy results yet; no claim of optimal loss weights",
+    "Original XYZ metrics are null; original/full comparison uses XY; XYZ ablations have explicit XYZ control"
+  ]
+}

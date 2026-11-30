@@ -1,81 +1,84 @@
-# WiPose v4: kiểm tra khả năng học của TCN
+# ST DSKPose Full v5
 
-Nhánh này tiếp nối chẩn đoán checkpoint ngày 25/11/2026: scalar gate gần 0 làm nhánh TCN cũ cập nhật rất ít. V4 thêm **ShortResidualTCN**, dùng lớp chiếu đầu ra khởi tạo bằng 0 và không có scalar gate. Mục tiêu là kiểm tra khả năng học của nhánh; chưa có kết quả full-data chứng minh vượt HPE-Li.
+Bản triển khai hướng cải tiến đầy đủ: **cửa sổ frame đúng thứ tự → backbone HPE-Li → TCN đa tỉ lệ theo frame → decoder → loss tọa độ, xương, chuyển động và đối xứng với warm-up**.
 
-Baseline HPE-Li giữ nguyên kiến trúc và phép tính forward. Mã DSK, pooling, decoder và các ID lịch sử không bị thay thế. DSK corrected là biến thể của chúng ta, không phải baseline của tác giả.
+WiPose native dùng **18 khớp XY**. MM-Fi dùng **17 khớp XYZ**, với đơn vị nhãn được khai báo rõ. Không dùng confidence làm Z. Bản này chưa có benchmark 50 epoch để khẳng định vượt HPE-Li hoặc bảng bài báo.
 
-## Năm cấu hình đối chứng
+## Chạy WiPose trước
 
-| ID | DSK | TCN | Vai trò |
-|---|---|---|---|
-| `baseline_legacy` | Gốc | Không | Đối chứng chính HPE-Li |
-| `baseline_corrected` | Đã sửa | Không | Ablation DSK của chúng ta |
-| `tcn_gated` | Đã sửa | Scalar gate khởi tạo 0 | Mốc TCN v3 |
-| `tcn_residual_legacy` | Gốc | Projection khởi tạo 0, không scalar gate | Tách đóng góp TCN mới |
-| `tcn_residual_corrected` | Đã sửa | Projection khởi tạo 0, không scalar gate | Ours kết hợp DSK + TCN mới |
-
-Các model có cùng khởi tạo backbone theo seed. TCN mới ban đầu cho đầu ra giống bản không TCN **cùng DSK**. Projection nhận gradient ở bước đầu; trunk temporal nhận gradient sau khi projection khác 0. Điều này cần được theo dõi thực tế, không bảo đảm cải thiện độ chính xác.
-
-## Cài đặt và kiểm tra
-
-Dùng môi trường PyTorch CUDA đang chạy được trên máy train. Các phụ thuộc nằm trong `requirements-wipose-trial.txt`; không cài lại torch CPU đè lên môi trường GPU. Kiểm tra:
+Dùng môi trường PyTorch CUDA đang hoạt động trên máy train. Cài phần phụ thuộc nếu thiếu:
 
 ```powershell
-python -m pip install -r requirements-wipose-trial.txt
+python -m pip install -r requirements.txt -r requirements-wipose.txt
 python verify_package.py
-python -c "import torch; print(torch.__version__); print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+python run_full_proposal.py --dataset wipose --dataset-root "E:\Wi-Pose" --mode preflight --variants all
+python run_full_proposal.py --dataset wipose --dataset-root "E:\Wi-Pose" --mode pilot --variants all
 ```
 
-Mỗi clone mới có thư mục riêng, không giải nén chồng v4 lên v3. Có thể lấy nhánh này bằng:
+Preflight chạy forward/backward trên train, kiểm tra mọi loss ở trọng số đầy đủ, không cập nhật optimizer. Pilot mặc định chạy 2 epoch trên 32 cửa sổ train và 16 cửa sổ validation, seed 0. Loss phụ ở epoch đầu có trọng số 0, epoch thứ hai có hệ số warm-up 0.1. Đây là kiểm tra pipeline, không phải benchmark.
+
+Sau khi hai bước trên PASS, chạy so sánh chính:
 
 ```powershell
-git clone --branch experiment/wipose-tcn-trainability-v4 https://github.com/Lamchu1110/WiFi-based.git WiFi-based-v4
-cd WiFi-based-v4
+python run_full_proposal.py --dataset wipose --dataset-root "E:\Wi-Pose" --mode train --stage develop --epochs 50 --seeds 0 1 2
 ```
 
-## Chạy trên máy bên Đài: dữ liệu E:\Wi-Pose
+Mặc định chạy **original và full**, mỗi cấu hình train độc lập 50 epoch cho mỗi seed. Tất cả dùng cùng split, danh sách window, frame/update, optimizer và metric. Development chọn checkpoint theo validation MPJPE XY và không đánh giá test.
 
-Chạy lần lượt trong thư mục chứa `run_wipose_ablation.py`:
+Muốn đủ ablation, thêm `--variants all`: `original`, `pose_tcn`, `kinematic`, `full`. DSK và pooling đều giữ đường gốc; không đưa DSK corrected vào nhóm này. `kinematic` dùng đủ ba loss phụ nhưng không TCN. `full` bật cả TCN và loss phụ.
+
+Sau khi chốt phương pháp/hyperparameter bằng validation, đánh giá final trong suite mới:
 
 ```powershell
-python run_wipose_ablation.py --dataset-root "E:\Wi-Pose" --stage develop --mode preflight --cache off
-python run_wipose_ablation.py --dataset-root "E:\Wi-Pose" --stage develop --mode pilot --epochs 1
-python run_wipose_ablation.py --dataset-root "E:\Wi-Pose" --stage develop --mode train --epochs 10 --seeds 0
+python run_full_proposal.py --dataset wipose --dataset-root "E:\Wi-Pose" --mode train --stage final --epochs 50 --seeds 0 1 2
 ```
 
-Mặc định chạy cả năm cấu hình trên cùng split. Recipe giữ SGD lr=0.001, momentum=0.9, weight_decay=0, batch=32, MSE XY, FP32, lịch lr constant. Các lựa chọn optimizer khác chỉ là ablation riêng, không được đổi riêng cho một model rồi quy toàn bộ chênh lệch cho kiến trúc.
+Final huấn luyện lại từ đầu trên toàn bộ outer train, lấy cố định epoch 50 và đánh giá test. Không dùng test chọn epoch, loss weights hoặc seed. Không nối checkpoint v4/v3 vào v5.
 
-`develop` giữ outer 70/30 seed 41; tách 10% của phần train làm validation với seed 17, không đọc tensor test ngay cả khi tạo cache. Với bộ 166.600 mẫu: 104.958 train / 11.662 validation / 49.980 test giữ riêng. Mốc 10 epoch là vòng development chọn phương pháp, không phải thay thế bảng final 50 epoch. Pilot chỉ là kiểm tra ngắn.
+## Dữ liệu và tính công bằng
 
-Nếu còn `split.json` của suite final trước, thêm cùng tùy chọn `--split-file "DUONG_DAN_THAT_TOI_SPLIT.json"` ở cả ba lệnh. File phải là full split không có validation/pilot, với ID khớp toàn bộ dữ liệu; không lấy split của 512 mẫu local. Không có file này thì dùng phép chia mặc định, và cần đối chiếu danh sách ID với lượt cũ trước khi ghép kết quả.
+WiPose được nhóm bằng schema tên file `action_recording-frameNNN.mat`, rồi sắp numeric frame index. Loader từ chối tên không khớp, frame trùng kể cả nằm ở hai folder, và window vượt khoảng thiếu frame. Schema này là nguồn thứ tự được công bố trong manifest; không có timestamp hay ánh xạ recording sang subject được tự suy đoán. Có thể cung cấp `--sequence-manifest` nếu dùng release khác: JSON có `source_description` và danh sách `frames`, mỗi dòng gồm `path` (ví dụ `Train/walk_001-frame001.mat`), `sequence_id`, `frame_index`.
 
-Test cũ đã được phân tích để định hướng nghiên cứu; không dùng nó để dò gate/loss tiếp. Chốt cấu hình bằng development rồi mới tạo suite `--stage final --mode train --epochs 50` với các biến thể đã chốt. Nếu muốn tăng độ tin cậy, chạy development nhiều seed (`--seeds 0 1 2`), giữ cả kết quả kém. Đánh giá final dùng checkpoint cuối; development chọn checkpoint theo validation MPJPE. Hai loại điểm phải báo cáo riêng.
+Gộp inventory Train/Test, chia **70/30 theo recording group**, seed 41. Development lấy 10% nhóm outer train làm validation, seed 17. Tỷ lệ số frame thực tế có thể khác tỷ lệ nhóm. Các nhóm không giao nhau, window không chồng lấn, phần dư/đứt đoạn được thống kê. Đây là protocol theo chuỗi mới, không phải bảng random-frame lịch sử; không so trực tiếp các điểm v3/v4 với v5.
 
-## Đọc log và gửi kết quả
+Cấu hình mặc định: W=8, stride=8; batch=4 **window** tương đương 32 frame/update cho cả baseline và full. Eval batch=8 window; SGDM lr=0.001, momentum=0.9, weight_decay=0, learning rate cố định; FP32, không AMP/TF32, không gradient clipping. Các giá trị là điểm khởi đầu có đối chứng, chưa phải hyperparameter tối ưu đã được chứng minh.
 
-Mỗi lượt có thư mục riêng trong `runs_wipose_v4/`, giữ command, môi trường, source snapshot/hash/diff, split, config, metrics, checkpoint và trạng thái. Gửi lại **toàn bộ suite**, không chỉ comparison.csv.
+Baseline giữ nguyên kiến trúc và forward từng frame của tác giả; xử lý cửa sổ bằng flatten B×W rồi reshape output. Không thêm TCN, sửa DSK, đổi pooling hoặc decoder vào baseline. Full sử dụng MultiScaleDilatedTCN dilation 1/2/4 trên W, fusion khởi tạo output projection bằng 0 để bắt đầu từ cùng backbone. Projection học bước đầu; các nhánh phía trước nhận gradient sau khi projection khác 0. Mô hình dùng cả ngữ cảnh tương lai trong window, không phải causal online.
 
-- `comparison.csv/json`: metric từng model và seed; JSON ghi các cặp đối chứng và độ lệch chuẩn khi có nhiều seed.
-- `seed_0/<variant>/trainability.jsonl`: gradient sau clipping, cập nhật trọng số thực tế sau optimizer, norm nhánh so với khởi tạo và tỷ lệ residual/input trước cập nhật. Mặc định lấy mẫu ở 5 bước đầu, mỗi 100 bước và cuối epoch; không thêm forward.
-- Projection có norm khởi tạo 0 nên tỷ lệ thay đổi tương đối là `null`; đọc `change_norm` và `changed_elements`. Không coi `null` là lỗi học.
-- Mỗi lần resume có `attempt` riêng trong log chẩn đoán. Nếu crash và chạy lại từ checkpoint, bước trùng thuộc lần thử khác; không cộng thành nhiều bước train độc lập.
-- `metrics.csv`, `train.log`, `performance.jsonl`, `last.pt` và `best.pt`/`final.pt` vẫn được giữ như trước. Không có trainability log cho baseline không TCN.
+MSE dùng XY của WiPose (pixel nhân 0.001) hoặc XYZ MM-Fi (mét). Bone: L1 sai số độ dài xương so GT. Smooth: MSE sai số dịch chuyển liên tiếp so GT, không ép người đứng yên. Symmetry: L1 sai số chênh lệch xương trái/phải so GT, không ép hình chiếu 2D có hai bên dài bằng nhau. Trọng số mặc định 0.1/0.05/0.02; warm-up `min(epoch_zero_based/10,1)`. Log lưu thành phần thô, thành phần sau trọng số và aux_scale. Metric đánh giá toàn bộ khớp, không confidence weighting. Chỉ điều chỉnh trọng số bằng validation và tạo suite mới.
+
+## MM-Fi với nhãn XYZ
+
+Dùng thư mục gốc chứa E01/E02/... hoặc `--dataset-zip`. Khai báo đúng đơn vị đã xác minh của ground_truth.npy (`m` hoặc `mm`); runner chuyển mm sang m nếu cần. Ví dụ nếu nhãn là mét:
 
 ```powershell
-python run_wipose_ablation.py --resume-suite "runs_wipose_v4\TEN_SUITE_DANG_CHAY"
+python run_full_proposal.py --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mode preflight --variants all
+python run_full_proposal.py --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mode pilot --variants all
+python run_full_proposal.py --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mode train --stage develop --variants all --seeds 0 1 2
 ```
 
-Chỉ resume bằng đúng source/config của suite. V4 từ chối resume suite v3; dùng nhánh cũ để tiếp tục v3. Không sửa kiến trúc giữa chừng rồi nạp optimizer cũ để gọi là cùng thí nghiệm.
+MM-Fi dùng outer train/test từ `dataset_lib/config.yaml` (có thể thay `--config`). Validation được lấy từ outer train theo nhóm, không lấy từ test. Năm cấu hình: original XY, xyz-only, xyz+TCN, xyz+kinematic, full XYZ. So original/full bằng metric XY chung. XYZ chỉ so các model có đầu ra XYZ; metric XYZ của original là null. Mặc định chọn theo cùng MPJPE XY trong development để kiểm soát phép so original/full. Nhóm ablation XYZ riêng có thể dùng `--variants xyz pose_tcn kinematic full --select-metric MPJPE_xyz_mm` và ghi rõ lựa chọn này. Final luôn lấy epoch cuối.
 
-## Kiểm thử và giới hạn
+## Tốc độ và lưu kết quả
+
+Mmap cache lưu mỗi frame đã chuẩn hóa một lần; window chỉ lưu chỉ mục, không nhân bản tensor W lần trên đĩa. Development chỉ cache train/validation, không đọc tensor test để tạo cache. Mỗi suite có source snapshot, diff, hash, command, config, môi trường, group/window split, checkpoint, metrics từng epoch, prediction, thời gian và trạng thái lỗi. Log gradient và cập nhật TCN ở các bước được lấy mẫu.
+
+Output ở `runs_full_proposal/`. `comparison.csv` chứa từng seed; `comparison.json` có mean và sample standard deviation, số seed đã hoàn tất, null cho metric không áp dụng. Giữ toàn bộ folder suite, cả những lượt kém hoặc lỗi.
+
+Resume đúng suite bị gián đoạn:
 
 ```powershell
-python test_temporal_trainability.py
-python test_wipose_ablation.py
+python run_full_proposal.py --resume-suite "DUONG_DAN_SUITE_BI_GIAN_DOAN"
 ```
 
-`probe_trainability.py` là công cụ chẩn đoán SGD ngắn dùng đúng ID train từ split đã lưu. Nó không tính điểm validation/test và không thay thế ablation full-data. Checkpoint của probe không dùng để resume runner chính.
+Runner khôi phục recipe đã lưu, kiểm tra source và split. Muốn đổi loss, window, số epoch, optimizer hoặc kiến trúc phải tạo suite mới. Có thể thử BF16 trên GPU hỗ trợ bằng `--precision bf16`, nhưng cần giữ cùng precision giữa mọi đối chứng và đo lại trước khi chọn; FP32 là mặc định đã kiểm thử.
 
-WiPose ở đây là đầu vào [B,9,30,5], đầu ra [B,18,2]; confidence không phải Z. TCN xử lý năm mẫu CSI trong một đầu vào, không phải năm pose liên tiếp. Loss vẫn plain MSE; chưa thêm bone/smooth/sym hay loss robust. PCK dùng ngưỡng theo kích thước thân người, không phải 20/50 pixel cố định.
+## Các file chính
 
-Recipe chung này khác script tác giả phát hành (AdamW, split theo thư mục và confidence-weighted loss). Vì vậy gọi baseline là **kiến trúc HPE-Li gốc dưới protocol chung**, không gọi đây là tái lập toàn bộ pipeline tác giả. Split random-frame cũng chưa kiểm tra tổng quát sang người/sequence mới.
+- `run_full_proposal.py`: entrypoint đầy đủ, original/full và ablation, ba seed, source/environment/split/log/resume.
+- `dataset_lib/proposal_data.py`: sequence inventory, chia theo nhóm, window liên tiếp và mmap cache.
+- `model/st_hpe.py`, `model/tcn_block.py`: đường pose-TCN đa tỉ lệ trước decoder.
+- `utils/losses.py`, `training.py`: loss XY/XYZ, warm-up và thành phần sau trọng số.
+- `test_full_proposal.py`: baseline parity, temporal context, loss, cache/split và resume.
+
+Hướng dẫn v4 cũ được giữ tại [docs/README_V4.md](docs/README_V4.md); các runner lịch sử vẫn có để truy xuất nhưng không phải lệnh chạy proposal đầy đủ này.

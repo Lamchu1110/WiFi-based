@@ -4,7 +4,7 @@ from torch import nn
 
 
 class MultiScaleDilatedTCN(nn.Module):
-    def __init__(self, channels, mid_channels=None):
+    def __init__(self, channels, mid_channels=None, zero_init_output=False):
         super().__init__()
         # 320 channels for MM-Fi / 160 for WiPose: about 0.25M extra
         # parameters including the XYZ decoder, for either backbone.
@@ -22,6 +22,11 @@ class MultiScaleDilatedTCN(nn.Module):
             nn.BatchNorm1d(3 * mid_channels), nn.GELU(),
             nn.Conv1d(3 * mid_channels, channels, 1),
         )
+        if zero_init_output:
+            # Start from the same backbone. The projection learns first;
+            # branch gradients follow once the projection is nonzero.
+            nn.init.zeros_(self.fusion[-1].weight)
+            nn.init.zeros_(self.fusion[-1].bias)
 
     def forward(self, x):
         return x + self.fusion(torch.cat([branch(x) for branch in self.branches], dim=1))

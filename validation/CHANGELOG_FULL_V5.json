@@ -1,0 +1,29 @@
+{
+  "date": "2026-11-30",
+  "parent_commit": "5db73f2a980a457b1bc013c47606279d94fce433",
+  "branch": "experiment/full-pose-proposal-v5",
+  "issues_during_work": [
+    {
+      "issue": "Direct scipy.io.loadmat probe does not support MATLAB 7.3 files",
+      "resolution": "Use the existing mat73/HDF5 fallback in WiPoseDataset; real preflight and pilot passed"
+    },
+    {
+      "issue": "Initial unit test left one CSV reader unclosed (ResourceWarning)",
+      "resolution": "Use a context manager; later regression suite passed"
+    },
+    {
+      "issue": "Preflight dropout RNG depended on architecture initialization, obscuring initial identity",
+      "resolution": "Reset training RNG seed+1 before forward; original/TCN MSE now identical at initialization"
+    },
+    {
+      "issue": "git diff --check treated CRLF as trailing whitespace",
+      "resolution": "Checked using core.whitespace=cr-at-eol; no backbone file normalization or modifications"
+    },
+    {
+      "issue": "Git commit failed because the worktree had no author identity; first ZIP was created while changes were staged",
+      "resolution": "Reuse the Codex <codex@local.invalid> identity already used in the last three commits, for this command only. Preserve first ZIP as superseded draft; release a new ZIP after successful commit."
+    }
+  ],
+  "preservation": "v4 worktree and prior runs unchanged; v5 source/control plan snapshot created before edits; all real v5 runs retained",
+  "test_artifact_note": "First unit-only run used disposable synthetic fixtures/checkpoints; its terminal log is retained. The repeated integration tests retain checkpoints and logs in validation/full_test_artifacts_*."
+}

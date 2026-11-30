@@ -33,9 +33,9 @@ class KinematicPoseLoss(nn.Module):
 
     def forward(self, pred, target, epoch=0, return_components=False):
         if pred.shape != target.shape or pred.ndim not in (3, 4):
-            raise ValueError("Matching [B,P,3] or [B,W,P,3] poses required")
-        if pred.shape[-2:] != (self.joints, 3):
-            raise ValueError("Expected dataset joint count and XYZ coordinates")
+            raise ValueError("Matching [B,J,D] or [B,W,J,D] poses required")
+        if pred.shape[-2] != self.joints or pred.shape[-1] not in (2, 3):
+            raise ValueError("Expected dataset joint count and XY or XYZ coordinates; never pass confidence as Z")
         if not math.isfinite(epoch) or epoch < 0:
             raise ValueError("epoch must be nonnegative")
         pred, target = pred.float(), target.float()

@@ -21,6 +21,7 @@ SCENARIOS = {
     'baseline':(False,False,False), 'tcn':(True,False,False),
     'xyz':(False,True,False), 'xyz_tcn':(True,True,False),
     'xyz_kinematic':(False,True,True), 'full':(True,True,True),
+    'xy_kinematic':(False,False,True), 'xy_full':(True,False,True),
 }
 
 
@@ -118,7 +119,7 @@ def fit(args,name,scenario,bundle,out):
     device = torch.device(args.device)
     if device.type == 'cuda' and not torch.cuda.is_available():
         raise ValueError('CUDA is unavailable in this Python environment; install a CUDA PyTorch build or use --device cpu')
-    if keep_last and len(bundle.train) % args.batch_size == 1:
+    if keep_last and bundle.window == 1 and len(bundle.train) % args.batch_size == 1:
         raise ValueError('Last training batch would have one sample; change batch size or disable --keep-last-batch for BatchNorm')
     if args.amp and device.type != 'cuda':
         raise ValueError('--amp currently supports CUDA only')
@@ -142,6 +143,7 @@ def fit(args,name,scenario,bundle,out):
         **model_options,'evaluate_test':evaluate_test,'parameter_check_every':parameter_check_every,
         'source_fingerprint':getattr(args,'source_fingerprint',None),
         'trainability_every':trainability_every,
+        'full_proposal_version':getattr(args,'full_proposal_version',None),
     }
     if args.resume:
         checkpoint = torch.load(args.resume,map_location='cpu',weights_only=True)
@@ -269,11 +271,18 @@ def fit(args,name,scenario,bundle,out):
                 with torch.autocast(device_type=device.type,enabled=args.amp,dtype=amp_dtype):
                     prediction = model(x)[0]
                 if use_kinematic:
-                    loss,parts = criterion(prediction,gt,epoch=epoch,return_components=True)
+                    loss,parts = criterion(prediction,gt[...,:prediction.shape[-1]],epoch=epoch,return_components=True)
                 else:
                     loss = pose_objective(prediction,gt,bundle.target_format,args.legacy_objective,objective_mode)
                     zero = loss.detach()*0
                     parts = {'L_mse':loss,'L_bone':zero,'L_smooth':zero,'L_sym':zero}
+                if getattr(args,'full_proposal_version',None):
+                    scale = min(epoch/args.warmup_epochs,1.) if args.warmup_epochs else 1.
+                    scale = scale if use_kinematic else 0.
+                    parts['aux_scale'] = loss.detach().new_tensor(scale)
+                    for key,weight in zip(('L_bone','L_smooth','L_sym'),
+                                          (args.lambda_bone,args.lambda_smooth,args.lambda_sym)):
+                        parts['weighted_'+key] = scale*weight*parts[key]
                 if not torch.isfinite(loss):
                     raise ValueError('Nonfinite training loss')
                 scaler.scale(loss).backward()

@@ -13,7 +13,7 @@ from .utils.SKNet import SKConv
 
 
 class STHPE(nn.Module):
-    architecture_version = 4
+    architecture_version = 5
 
     def __init__(self, dataset="mmfi", use_tcn=True, direct_3d=True, temporal_axis="csi",
                  dsk_layout='legacy', pooling_mode='auto', temporal_block='legacy'):
@@ -29,8 +29,10 @@ class STHPE(nn.Module):
         self.use_tcn = use_tcn
         if dsk_layout not in ('legacy', 'corrected') or pooling_mode not in ('auto', 'standard', 'preserve_csi'):
             raise ValueError('Invalid DSK layout or pooling mode')
-        if temporal_block not in ('legacy', 'short_gated', 'short_residual'):
+        if temporal_block not in ('legacy', 'short_gated', 'short_residual', 'pose_multiscale'):
             raise ValueError('Invalid temporal block')
+        if temporal_block == 'pose_multiscale' and temporal_axis != 'pose':
+            raise ValueError('pose_multiscale requires actual ordered pose windows')
         if temporal_block in ('short_gated', 'short_residual') and (dataset != 'wipose' or temporal_axis != 'csi'):
             raise ValueError('Short TCN currently supports native WiPose CSI only')
         self.dsk_layout, self.temporal_block = dsk_layout, temporal_block
@@ -57,6 +59,8 @@ class STHPE(nn.Module):
             self.tcn = ShortGatedTCN(64)
         elif temporal_block == 'short_residual':
             self.tcn = ShortResidualTCN(64)
+        elif temporal_block == 'pose_multiscale':
+            self.tcn = MultiScaleDilatedTCN(channels, zero_init_output=True)
         else:
             self.tcn = MultiScaleDilatedTCN(channels)
 
