@@ -7,7 +7,8 @@ from torch.nn import functional as F
 
 class KinematicPoseLoss(nn.Module):
     def __init__(self, dataset="mmfi", lambda_bone=0.1, lambda_smooth=0.05,
-                 lambda_sym=0.02, warmup_epochs=10, symmetry_mode="target"):
+                 lambda_sym=0.02, warmup_epochs=10, symmetry_mode="target",
+                 aux_loss_type="l1_mse", aux_beta=0.05, aux_confidence_weighting=False):
         super().__init__()
         if dataset == "mmfi":
             bones = [(0,1),(1,2),(2,3),(0,4),(4,5),(5,6),(0,7),(7,8),
@@ -25,13 +26,30 @@ class KinematicPoseLoss(nn.Module):
             raise ValueError("Weights and warmup_epochs must be nonnegative")
         if symmetry_mode not in ("target", "prior"):
             raise ValueError("symmetry_mode must be target or prior")
+        if aux_loss_type not in ("l1_mse", "smooth_l1"):
+            raise ValueError("aux_loss_type must be l1_mse or smooth_l1")
+        if not math.isfinite(aux_beta) or aux_beta <= 0:
+            raise ValueError("aux_beta must be finite and positive")
         self.symmetry_mode = symmetry_mode
+        self.aux_loss_type = aux_loss_type
+        self.aux_beta = float(aux_beta)
+        self.aux_confidence_weighting = bool(aux_confidence_weighting)
         self.register_buffer("bones", torch.tensor(bones, dtype=torch.long))
         self.register_buffer("symmetric", torch.tensor(symmetric, dtype=torch.long))
         self.weights = (lambda_bone, lambda_smooth, lambda_sym)
         self.warmup_epochs = warmup_epochs
 
-    def forward(self, pred, target, epoch=0, return_components=False):
+    @staticmethod
+    def _weighted_mean(values, weight):
+        if weight is None:
+            return values.mean()
+        w = weight.expand_as(values)
+        denom = w.sum()
+        if float(denom.detach()) <= 0.0:
+            return values.sum() * 0.0
+        return (values * w).sum() / denom
+
+    def forward(self, pred, target, epoch=0, return_components=False, confidence=None):
         if pred.shape != target.shape or pred.ndim not in (3, 4):
             raise ValueError("Matching [B,J,D] or [B,W,J,D] poses required")
         if pred.shape[-2] != self.joints or pred.shape[-1] not in (2, 3):
@@ -41,23 +59,45 @@ class KinematicPoseLoss(nn.Module):
         pred, target = pred.float(), target.float()
         if not torch.isfinite(pred).all() or not torch.isfinite(target).all():
             raise ValueError("Pose loss received NaN/Inf")
+        w_bone = w_sym = w_vel = None
+        if self.aux_confidence_weighting and confidence is not None:
+            conf = confidence.float()
+            if conf.shape != pred.shape[:-1]:
+                raise ValueError(f"Confidence shape mismatch: expected {tuple(pred.shape[:-1])}, got {tuple(conf.shape)}")
+            if not torch.isfinite(conf).all() or (conf < 0).any():
+                raise ValueError("Confidence must be finite and nonnegative")
+            # Clamp score to [0, 1] without hard threshold drops; scores slightly >1 saturate at 1.
+            w = conf.clamp(0.0, 1.0)
+            w_bone = torch.minimum(w[..., self.bones[:, 0]], w[..., self.bones[:, 1]])
+            w_sym = torch.minimum(w_bone[..., self.symmetric[:, 0]], w_bone[..., self.symmetric[:, 1]])
+            if pred.ndim == 4 and pred.shape[1] > 1:
+                w_vel = torch.minimum(w[:, 1:], w[:, :-1]).unsqueeze(-1)
         def lengths(pose):
             return torch.linalg.vector_norm(
                 pose[..., self.bones[:, 0], :] - pose[..., self.bones[:, 1], :], dim=-1)
         predicted, actual = lengths(pred), lengths(target)
+        sym_pred = predicted[..., self.symmetric[:, 0]] - predicted[..., self.symmetric[:, 1]]
+        sym_actual = (actual[..., self.symmetric[:, 0]] - actual[..., self.symmetric[:, 1]]
+                      if self.symmetry_mode == "target" else torch.zeros_like(actual[..., self.symmetric[:, 0]]))
         zero = pred.sum() * 0
+        has_vel = pred.ndim == 4 and pred.shape[1] > 1
+        if self.aux_loss_type == "l1_mse":
+            bone_err = (predicted - actual).abs()
+            sym_err = (sym_pred - sym_actual).abs()
+            vel_err = ((pred[:, 1:] - pred[:, :-1]) - (target[:, 1:] - target[:, :-1])).square() if has_vel else None
+        else:
+            bone_err = F.smooth_l1_loss(predicted, actual, beta=self.aux_beta, reduction="none")
+            sym_err = F.smooth_l1_loss(sym_pred, sym_actual, beta=self.aux_beta, reduction="none")
+            vel_err = (F.smooth_l1_loss(pred[:, 1:] - pred[:, :-1], target[:, 1:] - target[:, :-1],
+                                        beta=self.aux_beta, reduction="none") if has_vel else None)
+        # Primary coordinate MSE always covers all joints unweighted to match evaluation and baseline.
         components = {
             "L_mse": F.mse_loss(pred, target),
-            "L_bone": F.l1_loss(predicted, actual),
-            "L_smooth": F.mse_loss(pred[:, 1:] - pred[:, :-1],
-                                    target[:, 1:] - target[:, :-1])
-            if pred.ndim == 4 and pred.shape[1] > 1 else zero,
-            "L_sym": F.l1_loss(
-                predicted[..., self.symmetric[:, 0]] - predicted[..., self.symmetric[:, 1]],
-                actual[..., self.symmetric[:, 0]] - actual[..., self.symmetric[:, 1]]
-                if self.symmetry_mode == "target" else torch.zeros_like(actual[..., self.symmetric[:, 0]])),
+            "L_bone": self._weighted_mean(bone_err, w_bone),
+            "L_smooth": self._weighted_mean(vel_err, w_vel) if has_vel else zero,
+            "L_sym": self._weighted_mean(sym_err, w_sym),
         }
-        # Epoch 0 is MSE-only; ramp auxiliary terms to full strength by epoch 10.
+        # Epoch 0 is MSE-only; ramp auxiliary terms to full strength by epoch warmup_epochs.
         scale = min(float(epoch) / self.warmup_epochs, 1.0) if self.warmup_epochs else 1.0
         total = components["L_mse"] + scale * sum(
             weight * components[key] for weight, key in

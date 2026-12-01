@@ -14,7 +14,7 @@ from utils.losses import KinematicPoseLoss
 from utils.metrics import PoseMetrics
 from utils.runtime import atomic_json,atomic_save,rng_state,restore_rng,replace_with_retry
 from utils.data_loading import OrderedSampler,make_loader
-from utils.trainability import TemporalMonitor
+from utils.trainability import TemporalMonitor,DecoderHealthTracker
 
 
 SCENARIOS = {
@@ -45,28 +45,58 @@ def pose_objective(pred,gt,target_format,legacy=False,objective_mode=None):
     return torch.nn.functional.mse_loss(pred,target)
 
 
-def evaluate(model,dataset,device,name,target_format,batch_size,coordinate_unit='m',workers=0,metric_visibility='visible',prediction_path=None):
+def evaluate(model,dataset,device,name,target_format,batch_size,coordinate_unit='m',workers=0,metric_visibility='visible',prediction_path=None,track_decoder_health=False):
     model.eval()
     metrics = PoseMetrics(name,model.direct_3d,coordinate_unit)
     generator = torch.Generator().manual_seed(123456)
     loader = make_loader(dataset,batch_size,device,workers,generator=generator)
     predictions, targets = [], []
+    xy_count = 0
+    xy_mean = np.zeros(model.joints * 2, dtype=np.float64)
+    xy_m2 = np.zeros(model.joints * 2, dtype=np.float64)
+    tracker = DecoderHealthTracker(model.backbone.regression) if track_decoder_health else None
     with torch.inference_mode():
-        for batch in loader:
-            x = batch['input_wifi-csi'].float().to(device,non_blocking=True)
-            gt = batch['output'].float()
-            prediction = model(x)[0].float().cpu().numpy()
-            metrics.update(prediction,gt.numpy(),gt[...,2].numpy() if target_format=='xy_conf' and metric_visibility=='visible' else None)
-            if prediction_path is not None:
-                predictions.append(prediction)
-                targets.append(gt.numpy())
+        if tracker is not None:
+            tracker.__enter__()
+        try:
+            for batch in loader:
+                x = batch['input_wifi-csi'].float().to(device,non_blocking=True)
+                gt = batch['output'].float()
+                prediction = model(x)[0].float().cpu().numpy()
+                metrics.update(prediction,gt.numpy(),gt[...,2].numpy() if target_format=='xy_conf' and metric_visibility=='visible' else None)
+                if track_decoder_health:
+                    xy = prediction[..., :2].astype(np.float64).reshape(-1, model.joints * 2)
+                    n_b = int(xy.shape[0])
+                    if n_b > 0:
+                        b_mean = xy.mean(axis=0)
+                        b_m2 = np.square(xy - b_mean).sum(axis=0)
+                        delta = b_mean - xy_mean
+                        new_count = xy_count + n_b
+                        xy_mean = xy_mean + delta * (n_b / new_count)
+                        xy_m2 = xy_m2 + b_m2 + np.square(delta) * (xy_count * n_b / new_count)
+                        xy_count = new_count
+                if prediction_path is not None:
+                    predictions.append(prediction)
+                    targets.append(gt.numpy())
+        finally:
+            if tracker is not None:
+                tracker.__exit__(None, None, None)
     if prediction_path is not None:
         # Evaluation loader is ordered; split.json records the corresponding sample IDs.
         path = prediction_path.with_name(prediction_path.name+'.tmp')
         with path.open('wb') as stream:
             np.savez_compressed(stream,prediction=np.concatenate(predictions),target=np.concatenate(targets))
         replace_with_retry(path,prediction_path)
-    return metrics.result()
+    result = metrics.result()
+    if tracker is not None:
+        result.update(tracker.summary())
+        unit_suffix = 'px' if coordinate_unit == 'scaled_pixel' else 'mm'
+        if xy_count > 0:
+            var = np.maximum(xy_m2 / xy_count, 0.0)
+            result[f'pred_pose_std_{unit_suffix}'] = float(np.sqrt(var).mean() * 1000.0)
+        else:
+            result[f'pred_pose_std_{unit_suffix}'] = None
+    return result
 
 
 def seed_all(seed,deterministic=False):
@@ -92,7 +122,12 @@ def fit(args,name,scenario,bundle,out):
     if trainability_every < 0:
         raise ValueError('trainability_every must be nonnegative')
     model_options = {key:getattr(args,key,default) for key,default in (
-        ('dsk_layout','legacy'),('pooling_mode','auto'),('temporal_block','legacy'))}
+        ('dsk_layout','legacy'),('pooling_mode','auto'),('temporal_block','legacy'),
+        ('decoder_activation','relu'),('decoder_negative_slope',0.1))}
+    aux_loss_type = getattr(args,'aux_loss_type','l1_mse')
+    aux_beta = getattr(args,'aux_beta',0.05)
+    aux_confidence_weighting = bool(getattr(args,'aux_confidence_weighting',False))
+    track_decoder_health = bool(getattr(args,'track_decoder_health',False))
     if parameter_check_every < 1:
         raise ValueError('parameter_check_every must be positive')
     workers = getattr(args,'workers',0)
@@ -136,6 +171,8 @@ def fit(args,name,scenario,bundle,out):
         'weight_decay':args.weight_decay,'temporal_axis':temporal_axis,'legacy_objective':args.legacy_objective,
         'warmup_epochs':args.warmup_epochs,'lambda_bone':args.lambda_bone,'lambda_smooth':args.lambda_smooth,
         'lambda_sym':args.lambda_sym,'symmetry_mode':args.symmetry_mode,'grad_clip':args.grad_clip,
+        'aux_loss_type':aux_loss_type,'aux_beta':aux_beta,'aux_confidence_weighting':aux_confidence_weighting,
+        'track_decoder_health':track_decoder_health,
         'amp':args.amp,'amp_dtype':args.amp_dtype,'deterministic':args.deterministic,'selection':args.select_metric,'selection_mode':args.select_mode,
         'optimizer':optimizer_name,'schedule':schedule_name,'keep_last_batch':keep_last,
         'coordinate_unit':bundle.coordinate_unit,
@@ -171,9 +208,12 @@ def fit(args,name,scenario,bundle,out):
         return 'preflight_pass'
     seed_all(args.seed,args.deterministic)
     model = STHPE(name,use_tcn=use_tcn,direct_3d=direct_3d,temporal_axis=temporal_axis,**model_options).to(device)
-    monitor = TemporalMonitor(model.tcn,out/'trainability.jsonl',trainability_every)
+    monitor = TemporalMonitor(model.tcn,out/'trainability.jsonl',trainability_every,
+                              decoder=model.backbone.regression if track_decoder_health else None)
     criterion = KinematicPoseLoss(name,args.lambda_bone,args.lambda_smooth,args.lambda_sym,
-                                  args.warmup_epochs,args.symmetry_mode).to(device)
+                                  args.warmup_epochs,args.symmetry_mode,
+                                  aux_loss_type=aux_loss_type,aux_beta=aux_beta,
+                                  aux_confidence_weighting=aux_confidence_weighting).to(device)
     if optimizer_name == 'adamw':
         optimizer = torch.optim.AdamW(model.parameters(),lr=args.lr,weight_decay=args.weight_decay)
     elif optimizer_name == 'sgd':
@@ -271,7 +311,9 @@ def fit(args,name,scenario,bundle,out):
                 with torch.autocast(device_type=device.type,enabled=args.amp,dtype=amp_dtype):
                     prediction = model(x)[0]
                 if use_kinematic:
-                    loss,parts = criterion(prediction,gt[...,:prediction.shape[-1]],epoch=epoch,return_components=True)
+                    conf = gt[..., 2] if bundle.target_format == 'xy_conf' else None
+                    loss,parts = criterion(prediction,gt[...,:prediction.shape[-1]],epoch=epoch,
+                                           return_components=True,confidence=conf)
                 else:
                     loss = pose_objective(prediction,gt,bundle.target_format,args.legacy_objective,objective_mode)
                     zero = loss.detach()*0
@@ -318,7 +360,7 @@ def fit(args,name,scenario,bundle,out):
                     return 'interrupted'
                 previous_end = time.perf_counter()
             eval_start = time.perf_counter()
-            metrics = evaluate(model,bundle.val,device,name,bundle.target_format,args.eval_batch_size,bundle.coordinate_unit,workers,metric_visibility) if selection_policy=='validation' else {}
+            metrics = evaluate(model,bundle.val,device,name,bundle.target_format,args.eval_batch_size,bundle.coordinate_unit,workers,metric_visibility,track_decoder_health=track_decoder_health) if selection_policy=='validation' else {}
             timing['validation_seconds'] = time.perf_counter()-eval_start
             result = {'epoch':epoch+1,'global_step':cursor['global_step'],'lr':optimizer.param_groups[0]['lr'],
                       'train_loss':cursor['loss_sum']/cursor['samples'],
@@ -378,15 +420,16 @@ def fit(args,name,scenario,bundle,out):
             raise ValueError('Development evaluation requires a validation set')
         prediction_path = out/'validation_predictions.npz' if getattr(args,'save_predictions',False) else None
         metrics = evaluate(model,bundle.val,device,name,bundle.target_format,args.eval_batch_size,
-                           bundle.coordinate_unit,workers,metric_visibility,prediction_path)
+                           bundle.coordinate_unit,workers,metric_visibility,prediction_path,
+                           track_decoder_health=track_decoder_health)
         atomic_json(out/'validation_metrics.json',{**selected,'evaluation_split':'validation',**metrics})
         print('VALIDATION '+json.dumps(metrics,allow_nan=False),flush=True)
         return 'complete'
     test_start = time.perf_counter()
     if getattr(args,'save_predictions',False):
-        metrics = evaluate(model,bundle.test,device,name,bundle.target_format,args.eval_batch_size,bundle.coordinate_unit,workers,metric_visibility,out/'test_predictions.npz')
+        metrics = evaluate(model,bundle.test,device,name,bundle.target_format,args.eval_batch_size,bundle.coordinate_unit,workers,metric_visibility,out/'test_predictions.npz',track_decoder_health=track_decoder_health)
     else:
-        metrics = evaluate(model,bundle.test,device,name,bundle.target_format,args.eval_batch_size,bundle.coordinate_unit,workers,metric_visibility)
+        metrics = evaluate(model,bundle.test,device,name,bundle.target_format,args.eval_batch_size,bundle.coordinate_unit,workers,metric_visibility,track_decoder_health=track_decoder_health)
     atomic_json(out/'test_timing.json',{'seconds':time.perf_counter()-test_start,'samples':len(bundle.test)})
     metric_metadata = selected if selection_policy=='final' else {'best_epoch':cursor['best_epoch']}
     atomic_json(out/'test_metrics.json',{**metric_metadata,**metrics})

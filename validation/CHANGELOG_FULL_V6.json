@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-02",
+  "parent_commit": "0b0962d37232d260533dd194834c5c0a4a152c63",
+  "branch": "experiment/full-pose-proposal-v6",
+  "issues_during_work": [
+    {
+      "issue": "Initial synthetic dying-ReLU test asserted >1e-4 output separation on an untrained eval-mode model whose 3-stage SKNet std was 1.43e-5",
+      "resolution": "Updated test to realistic -5.0 FC1 bias, asserted exact 100% vs 0% FC1 dead-frame rates via DecoderHealthTracker, exact 0.0 collapse under ReLU, >1e-6 separation under LeakyReLU, and nonzero gradients back to FC1/TCN; 40/40 tests PASS"
+    },
+    {
+      "issue": "Naive E[X^2]-E[X]^2 streaming variance in evaluate() risked float cancellation at very small init std (~1e-6)",
+      "resolution": "Replaced with numerically stable Welford streaming variance in training.py"
+    }
+  ],
+  "preservation": "v5 worktree (0b0962d) and all prior runs/checkpoints unchanged; pre-v6 archive saved at ablation_archive/20261202_before_full_proposal_v6; upstream backbone/regression/SKNet files untouched."
+}

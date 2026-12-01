@@ -20,6 +20,7 @@ from model.tcn_block import MultiScaleDilatedTCN
 from run_full_proposal import make_parser, settings, preflight_model, main
 from training import fit, seed_all
 from utils.losses import KinematicPoseLoss
+from utils.trainability import DecoderHealthTracker
 
 ARTIFACTS = Path(__file__).resolve().parent/'validation'/('full_test_artifacts_'+datetime.now(timezone(timedelta(hours=7))).strftime('%Y%m%d_%H%M%S_%f'))
 
@@ -99,6 +100,97 @@ class ArchitectureTests(unittest.TestCase):
             torch.testing.assert_close(full,expected)
             _,wrong=fn(torch.flip(y,[1]),y,10,True)
             self.assertGreater(float(wrong['L_smooth']),0)
+
+    def test_decoder_leaky_relu_prevents_dying_relu_collapse_and_preserves_init(self):
+        for dataset,shape in [('wipose',(9,30,5)),('mmfi',(3,114,10))]:
+            xyz = (dataset == 'mmfi')
+            seed_all(11);m_relu=STHPE(dataset,True,xyz,'pose',pooling_mode='standard',
+                                      temporal_block='pose_multiscale',decoder_activation='relu')
+            seed_all(11);m_leaky=STHPE(dataset,True,xyz,'pose',pooling_mode='standard',
+                                       temporal_block='pose_multiscale',decoder_activation='leaky_relu',
+                                       decoder_negative_slope=0.1)
+            self.assertEqual(sum(p.numel() for p in m_relu.parameters()),
+                             sum(p.numel() for p in m_leaky.parameters()))
+            for (n1,p1),(n2,p2) in zip(m_relu.state_dict().items(),m_leaky.state_dict().items()):
+                self.assertEqual(n1,n2)
+                torch.testing.assert_close(p1,p2,rtol=0,atol=0)
+            # Simulate severe FC1 negative shift (seed-1 dying-ReLU collapse).
+            with torch.no_grad():
+                m_relu.backbone.regression.fc1.bias.fill_(-5.0)
+                m_leaky.backbone.regression.fc1.bias.fill_(-5.0)
+            x=torch.randn(2,4,*shape)
+            x[1]=x[0]+5.0
+            m_relu.eval();m_leaky.eval()
+            with torch.no_grad():
+                with DecoderHealthTracker(m_relu.backbone.regression) as tr_relu:
+                    p_relu=m_relu(x)[0]
+                with DecoderHealthTracker(m_leaky.backbone.regression) as tr_leaky:
+                    p_leaky=m_leaky(x)[0]
+            self.assertEqual(tr_relu.summary()['decoder_fc1_post_all_zero_pct'],100.0)
+            self.assertEqual(tr_leaky.summary()['decoder_fc1_post_all_zero_pct'],0.0)
+            # Under ReLU, completely different CSI windows collapse to the identical constant pose.
+            torch.testing.assert_close(p_relu[0],p_relu[1],rtol=0,atol=1e-7)
+            # Under LeakyReLU, outputs remain strictly distinct across inputs.
+            self.assertGreater(float((p_leaky[0]-p_leaky[1]).abs().max()),1e-6)
+            # Check gradient flow back to FC1 and backbone when all pre-activations are negative.
+            m_relu.train();m_leaky.train()
+            m_relu.zero_grad(set_to_none=True);m_leaky.zero_grad(set_to_none=True)
+            m_relu(x)[0].square().mean().backward()
+            m_leaky(x)[0].square().mean().backward()
+            self.assertEqual(float(m_relu.backbone.regression.fc1.weight.grad.norm()),0.0)
+            self.assertGreater(float(m_leaky.backbone.regression.fc1.weight.grad.norm()),0.0)
+            self.assertGreater(float(m_leaky.tcn.fusion[-1].weight.grad.norm()),0.0)
+        with self.assertRaises(ValueError):
+            STHPE('wipose',False,False,'pose',decoder_activation='invalid')
+        with self.assertRaises(ValueError):
+            STHPE('wipose',False,False,'pose',decoder_activation='leaky_relu',decoder_negative_slope=0.0)
+        with self.assertRaises(ValueError):
+            STHPE('wipose',False,False,'pose',decoder_activation='leaky_relu',decoder_negative_slope=1.0)
+
+    def test_smooth_l1_and_confidence_weighted_aux_loss(self):
+        torch.manual_seed(19)
+        y=torch.rand(2,8,18,2)*0.4+0.1
+        pred=y+0.02*torch.randn_like(y)
+        conf_clean=torch.ones(2,8,18)
+        fn_unw=KinematicPoseLoss('wipose',0.02,0.02,0.005,warmup_epochs=10,
+                                 aux_loss_type='smooth_l1',aux_beta=0.05,aux_confidence_weighting=False)
+        fn_w=KinematicPoseLoss('wipose',0.02,0.02,0.005,warmup_epochs=10,
+                               aux_loss_type='smooth_l1',aux_beta=0.05,aux_confidence_weighting=True)
+        # Zero loss at exact match.
+        z,_=fn_w(y,y,epoch=10,return_components=True,confidence=conf_clean)
+        self.assertEqual(float(z),0.0)
+        # Epoch 0 warm-up is MSE-only.
+        l0,c0=fn_w(pred,y,epoch=0,return_components=True,confidence=conf_clean)
+        torch.testing.assert_close(l0,c0['L_mse'])
+        # Inject a 400px noisy outlier jump on L.Ear (joint 17) with low confidence 0.01.
+        y_noisy=y.clone()
+        y_noisy[:,1::2,17,:]+=0.40
+        conf_noisy=conf_clean.clone()
+        conf_noisy[:,:,17]=0.01
+        _,c_unw=fn_unw(pred,y_noisy,epoch=10,return_components=True,confidence=conf_noisy)
+        _,c_w=fn_w(pred,y_noisy,epoch=10,return_components=True,confidence=conf_noisy)
+        # Primary MSE stays strictly unweighted (identical regardless of confidence).
+        torch.testing.assert_close(c_unw['L_mse'],c_w['L_mse'],rtol=0,atol=0)
+        # Auxiliary terms downweight the noisy low-confidence outlier.
+        self.assertLess(float(c_w['L_bone']),float(c_unw['L_bone']))
+        self.assertLess(float(c_w['L_smooth']),float(c_unw['L_smooth']))
+        self.assertLess(float(c_w['L_sym']),float(c_unw['L_sym']))
+        # MM-Fi XYZ works cleanly with smooth_l1 and confidence=None.
+        ym=torch.randn(2,8,17,3)
+        pm=ym+0.03*torch.randn_like(ym)
+        fn_mmfi=KinematicPoseLoss('mmfi',0.02,0.02,0.005,warmup_epochs=10,
+                                  aux_loss_type='smooth_l1',aux_beta=0.05,aux_confidence_weighting=True)
+        lm,cm=fn_mmfi(pm,ym,epoch=10,return_components=True,confidence=None)
+        self.assertTrue(torch.isfinite(lm) and all(torch.isfinite(v) for v in cm.values()))
+        # Validation guards.
+        with self.assertRaises(ValueError):
+            fn_w(pred,y,epoch=10,confidence=-torch.ones(2,8,18))
+        with self.assertRaises(ValueError):
+            fn_w(pred,y,epoch=10,confidence=torch.ones(2,8,17))
+        with self.assertRaises(ValueError):
+            KinematicPoseLoss('wipose',aux_loss_type='unknown')
+        with self.assertRaises(ValueError):
+            KinematicPoseLoss('wipose',aux_loss_type='smooth_l1',aux_beta=0.0)
 
 
 class DataAndRunTests(unittest.TestCase):
@@ -201,8 +293,54 @@ class DataAndRunTests(unittest.TestCase):
         a=self.args();a.dataset='mmfi';a.dataset_root=root;a.config=p;a.mmfi_label_unit='mm';a.window=4;a.mode='preflight'
         b=proposal_bundle(a);self.assertEqual(b.target_format,'xyz');self.assertEqual(b.coordinate_unit,'m')
         row=preflight_model(a,'full',b);self.assertEqual(row['output_shape'],[2,4,17,3])
+        self.assertEqual(row['decoder_activation'],'leaky_relu')
+        self.assertEqual(row['aux_loss_type'],'smooth_l1')
+        self.assertFalse(row['aux_confidence_weighting'])
+        self.assertIsNotNone(row['grad_balance_at_pred']['aux_over_mse_pred_grad_ratio'])
         a.mmfi_label_unit=None
         with self.assertRaisesRegex(ValueError,'label-unit'):proposal_bundle(a)
+
+    def test_v6_ablation_isolation_health_logging_and_contract_guard(self):
+        a=self.args()
+        s_orig=settings(a,'original',0)
+        s_v5=settings(a,'full_v5',0)
+        s_dec=settings(a,'decoder_fix',0)
+        s_loss=settings(a,'loss_fix',0)
+        s_full=settings(a,'full',0)
+        self.assertEqual(s_orig.decoder_activation,'relu')
+        self.assertEqual((s_orig.lambda_bone,s_orig.lambda_smooth,s_orig.lambda_sym),(0.0,0.0,0.0))
+        self.assertEqual((s_v5.decoder_activation,s_v5.aux_loss_type,s_v5.aux_confidence_weighting,s_v5.lambda_bone),
+                         ('relu','l1_mse',False,0.1))
+        self.assertEqual((s_dec.decoder_activation,s_dec.aux_loss_type,s_dec.aux_confidence_weighting,s_dec.lambda_bone),
+                         ('leaky_relu','l1_mse',False,0.1))
+        self.assertEqual((s_loss.decoder_activation,s_loss.aux_loss_type,s_loss.aux_confidence_weighting,s_loss.lambda_bone),
+                         ('relu','smooth_l1',True,0.02))
+        self.assertEqual((s_full.decoder_activation,s_full.aux_loss_type,s_full.aux_confidence_weighting,s_full.lambda_bone),
+                         ('leaky_relu','smooth_l1',True,0.02))
+        # Run ablation_v6 preset end-to-end and verify decoder health metrics + trainability log.
+        rc=main(['--dataset-root',str(self.data),'--mode','pilot','--variants','ablation_v6','--window','4',
+                 '--batch-size','2','--eval-batch-size','2','--pilot-train-windows','4','--pilot-eval-windows','2',
+                 '--warmup-epochs','1','--device','cpu','--cache','off','--output',str(self.root/'runs'),
+                 '--trainability-every','1'])
+        self.assertEqual(rc,0)
+        suite=next((self.root/'runs').iterdir())
+        comp=json.loads((suite/'comparison.json').read_text(encoding='utf-8'))
+        self.assertEqual(comp['status'],'complete')
+        self.assertEqual([r['variant'] for r in comp['rows']],['decoder_fix','loss_fix','full'])
+        for row in comp['rows']:
+            self.assertIn('decoder_fc1_post_all_zero_pct',row)
+            self.assertIn('decoder_fc1_mean_pos_units',row)
+            self.assertIn('pred_pose_std_px',row)
+            self.assertTrue(np.isfinite(row['pred_pose_std_px']))
+        full_trace=[json.loads(line) for line in (suite/'seed_0/full/trainability.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertIn('decoder_before_update',full_trace[0])
+        self.assertIn('fc1_grad_norm',full_trace[0]['decoder_gradients'])
+        # Contract guard must refuse resuming full checkpoint with a different decoder activation.
+        bundle=proposal_bundle(a)
+        mismatch_cfg=settings(a,'full',0,suite/'seed_0/full/last.pt')
+        mismatch_cfg.decoder_activation='relu'
+        with self.assertRaisesRegex(ValueError,'Resume contract mismatch'):
+            fit(mismatch_cfg,'wipose','xy_full',bundle,suite/'seed_0/full')
 
 
 if __name__=='__main__':

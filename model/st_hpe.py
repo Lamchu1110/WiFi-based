@@ -3,6 +3,7 @@
 4D input produces a single pose. 5D [B,W,C,F,T] input produces W poses;
 W denotes pose frames and T denotes CSI samples inside each frame.
 """
+import math
 import time
 import torch
 from torch import nn
@@ -13,10 +14,11 @@ from .utils.SKNet import SKConv
 
 
 class STHPE(nn.Module):
-    architecture_version = 5
+    architecture_version = 6
 
     def __init__(self, dataset="mmfi", use_tcn=True, direct_3d=True, temporal_axis="csi",
-                 dsk_layout='legacy', pooling_mode='auto', temporal_block='legacy'):
+                 dsk_layout='legacy', pooling_mode='auto', temporal_block='legacy',
+                 decoder_activation='relu', decoder_negative_slope=0.1):
         super().__init__()
         if dataset not in ("mmfi", "wipose"):
             raise ValueError("dataset must be mmfi or wipose")
@@ -31,11 +33,17 @@ class STHPE(nn.Module):
             raise ValueError('Invalid DSK layout or pooling mode')
         if temporal_block not in ('legacy', 'short_gated', 'short_residual', 'pose_multiscale'):
             raise ValueError('Invalid temporal block')
+        if decoder_activation not in ('relu', 'leaky_relu', 'gelu'):
+            raise ValueError('decoder_activation must be relu, leaky_relu, or gelu')
+        if not math.isfinite(decoder_negative_slope) or not (0.0 < decoder_negative_slope < 1.0):
+            raise ValueError('decoder_negative_slope must be finite and in (0, 1)')
         if temporal_block == 'pose_multiscale' and temporal_axis != 'pose':
             raise ValueError('pose_multiscale requires actual ordered pose windows')
         if temporal_block in ('short_gated', 'short_residual') and (dataset != 'wipose' or temporal_axis != 'csi'):
             raise ValueError('Short TCN currently supports native WiPose CSI only')
         self.dsk_layout, self.temporal_block = dsk_layout, temporal_block
+        self.decoder_activation = decoder_activation
+        self.decoder_negative_slope = float(decoder_negative_slope)
         self.pooling_mode = pooling_mode
         if pooling_mode == 'auto':
             self.pooling_mode = ('preserve_csi' if dataset == 'wipose' and use_tcn
@@ -48,6 +56,12 @@ class STHPE(nn.Module):
         for module in self.backbone.modules():
             if isinstance(module, SKConv):
                 module.layout_mode = dsk_layout
+        # Only alter decoder activation for improved variants; original keeps ReLU untouched.
+        # Activation swap adds 0 parameters and consumes 0 RNG draws, preserving identical init.
+        if decoder_activation == 'leaky_relu':
+            self.backbone.regression.relu = nn.LeakyReLU(negative_slope=self.decoder_negative_slope)
+        elif decoder_activation == 'gelu':
+            self.backbone.regression.relu = nn.GELU()
         channels = 128 if dataset == "mmfi" else 256
         if direct_3d:
             old = self.backbone.regression.fc3

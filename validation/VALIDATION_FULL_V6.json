@@ -1,0 +1,112 @@
+{
+  "date": "2026-12-02",
+  "version": 6,
+  "branch": "experiment/full-pose-proposal-v6",
+  "parent_commit": "0b0962d37232d260533dd194834c5c0a4a152c63",
+  "status": "implementation_verified_no_full_benchmark",
+  "summary_of_fixes": {
+    "decoder_activation": "Optional LeakyReLU(negative_slope=0.1) in STHPE for improved variants (0 extra params, identical init RNG, regression.py untouched); original/full_v5/loss_fix/loss_scaled10x always keep ReLU",
+    "kinematic_loss": "Primary L_mse remains unweighted over all joints; v6 auxiliary terms (L_bone, L_smooth, L_sym) use SmoothL1(beta=0.05) + clamped [0,1] confidence weighting on WiPose with balanced weights 0.02/0.02/0.005 and 10-epoch linear warm-up",
+    "monitoring": "Zero-RNG DecoderHealthTracker in evaluate/preflight and TemporalMonitor decoder hooks in trainability.jsonl"
+  },
+  "gradient_diagnostic_on_real_v5_checkpoints": {
+    "source_checkpoints": "20261201_full_v5_remote seed_0/full best.pt and seed_1/full best.pt",
+    "v5_l1_mse_01_005_002": {
+      "seed0_aux_over_mse": 1.569,
+      "seed0_cos_tot_mse": 0.5975,
+      "seed1_l1_bone_over_mse": 1.139
+    },
+    "v6_smooth_l1_conf_002_002_0005": {
+      "seed0_aux_over_mse": 0.204,
+      "seed0_cos_aux_mse": 0.154,
+      "seed0_cos_tot_mse": 0.9815,
+      "seed1_aux_over_mse": 0.133,
+      "seed1_cos_aux_mse": 0.095,
+      "seed1_cos_tot_mse": 0.9916
+    }
+  },
+  "tests": {
+    "pytorch_2_13_gpu_env_full_proposal": {
+      "tests": 13,
+      "status": "PASS",
+      "log": "validation/test_full_proposal_v6_py213.log"
+    },
+    "pytorch_2_7_cpu_env_regression_suite": {
+      "tests": 40,
+      "modules": [
+        "test_full_proposal.py",
+        "test_temporal_trainability.py",
+        "test_atomic_retry.py",
+        "test_reliability.py"
+      ],
+      "status": "PASS",
+      "log": "validation/regression_v6_torch27.log"
+    }
+  },
+  "original_baseline": {
+    "upstream_commit": "854ca8eebc2dd7c5ec7bb1cb9a12da0f1f850cd7",
+    "tested_seed_mode_pairs": 4,
+    "max_forward_error": 0.0,
+    "max_grad_error": 0.0,
+    "gradient_tensors_matched": 95,
+    "same_bytes_as_author": false,
+    "log": "validation/upstream_parity_v6_20261202.log"
+  },
+  "v5_split_compatibility": {
+    "matched_against": "20261201_full_v5_remote/train_wipose_develop_20261130_222156_403686/split.json",
+    "exact_groups_and_windows_match": true,
+    "groups": {
+      "train": 907,
+      "val": 101,
+      "test": 432
+    },
+    "windows": {
+      "train": 12409,
+      "val": 1380,
+      "test": 5833
+    }
+  },
+  "real_preflight": {
+    "suite": "runs_full_proposal_v6/preflight_wipose_develop_20261202_002344_948437",
+    "variants_checked": 9,
+    "status": "PASS",
+    "params_original": 6174484,
+    "params_full_v6": 6423764,
+    "extra_params_over_v5": 0,
+    "log": "validation/real_preflight_v6_20261202.log"
+  },
+  "real_pilot": {
+    "suite": "runs_full_proposal_v6/pilot_wipose_develop_20261202_002421_680220",
+    "variants": [
+      "original",
+      "decoder_fix",
+      "loss_fix",
+      "full"
+    ],
+    "status": "complete",
+    "epochs": 2,
+    "seeds": [
+      0
+    ],
+    "train_windows": 32,
+    "validation_windows": 16,
+    "frames_per_window": 8,
+    "device": "GTX 1650 Ti",
+    "precision": "fp32",
+    "original_pilot_mpjpe_px_matches_v5": 406.16417859371575,
+    "test_evaluated": false,
+    "accuracy_claim": null,
+    "log": "validation/real_gpu_pilot_v6_20261202.log"
+  },
+  "final_resume_smoke": {
+    "status": "PASS",
+    "synthetic": true,
+    "log": "validation/final_resume_smoke_v6_20261202.log"
+  },
+  "limits": [
+    "No 50-epoch or 3-seed v6 real-data accuracy benchmark yet; real accuracy gains must be established on the training GPU using validation before touching test",
+    "MM-Fi full v6 path verified on synthetic data, not yet benchmarked on real MM-Fi",
+    "WiPose confidence scores are clamped to [0,1] for auxiliary terms only; evaluation PoseMetrics remains strictly unweighted over all 18 joints",
+    "Original XYZ metrics remain null; never substitute confidence as Z"
+  ]
+}

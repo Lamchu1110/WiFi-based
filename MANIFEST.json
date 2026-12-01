@@ -1,12 +1,12 @@
 {
-  "release": "ST-DSKPose-Full-v5",
-  "date": "2026-11-30",
-  "parent_commit": "5db73f2a980a457b1bc013c47606279d94fce433",
+  "release": "ST-DSKPose-Full-v6",
+  "date": "2026-12-02",
+  "parent_commit": "0b0962d37232d260533dd194834c5c0a4a152c63",
   "files": [
     {
       "path": ".gitignore",
-      "sha256": "5ac08b74c88d9da8fb2dc87c7f474b8b9a393f0e775e55e9b3c96e282e4e78b9",
-      "bytes": 409
+      "sha256": "c1cc0d6d184b000d175d8c237b49d4ed98c4e463380569cddc8ff2ab5e8b90c5",
+      "bytes": 433
     },
     {
       "path": "benchmark_wipose_io.py",
@@ -69,6 +69,11 @@
       "bytes": 7177
     },
     {
+      "path": "docs/README_V5.md",
+      "sha256": "1a9871d95914ec1c31637a4c4bef4c237d84b488d4162c157cd9faf9ee0d95dc",
+      "bytes": 8655
+    },
+    {
       "path": "docs/SO_SANH_CODE_CU_MOI.md",
       "sha256": "84cc553d8eac0ef27f007a705c42f0d61fbfb0b67b445f3c1e563db725a36ee2",
       "bytes": 5266
@@ -120,8 +125,8 @@
     },
     {
       "path": "model/st_hpe.py",
-      "sha256": "56b6b1f7f07680f40c51e461667dc5dfb5e5781400a940ea6258137d59f67dcb",
-      "bytes": 5882
+      "sha256": "0668d775024693dc0c1f13052d2c2a947bb5402e455fedd497ea38bd089e82a5",
+      "bytes": 6859
     },
     {
       "path": "model/tcn_block.py",
@@ -155,8 +160,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "1a9871d95914ec1c31637a4c4bef4c237d84b488d4162c157cd9faf9ee0d95dc",
-      "bytes": 8655
+      "sha256": "3c2f46a267063128d158012a2b5b4fa7c73e0ad30e3bde8f0af3440a956cca7c",
+      "bytes": 9276
     },
     {
       "path": "requirements-wipose-trial.txt",
@@ -180,8 +185,8 @@
     },
     {
       "path": "run_full_proposal.py",
-      "sha256": "cb66c8fa404f6b8cee8acc40fdfe425c4bad05a1a389ca8c94930c123b9c4aa7",
-      "bytes": 18999
+      "sha256": "6350040c788b1ae72b6f386b5eff2d8f30b08888571c2a8eef35050ab3aba7f8",
+      "bytes": 25480
     },
     {
       "path": "run_wipose_ablation.py",
@@ -210,8 +215,8 @@
     },
     {
       "path": "test_full_proposal.py",
-      "sha256": "5711e495cb0d56d2997c1f64687f350181cc539009b09b225504f9c70951b896",
-      "bytes": 11704
+      "sha256": "9e148f04ee6373ac01fff016baea3c52aca239140d8f3fa04b5bf19381135545",
+      "bytes": 20783
     },
     {
       "path": "test_reliability.py",
@@ -265,8 +270,8 @@
     },
     {
       "path": "training.py",
-      "sha256": "3da97f4a0dd511fc657f795b0c065a8798cddb1dd641f7c331d654581c885ab3",
-      "bytes": 24173
+      "sha256": "ce133f2944a00e72a4d0e6ed0eeebcc348e42df7ac178b15cc8f23bdb5207fbc",
+      "bytes": 26803
     },
     {
       "path": "training_cli.py",
@@ -295,8 +300,8 @@
     },
     {
       "path": "utils/losses.py",
-      "sha256": "9356eb0e68febe75bcf0d1be4d970364bb0a7d11450c4e8fce6a536e1bccac0f",
-      "bytes": 3676
+      "sha256": "b54f6d00b5c7f13c27707c1f5c0e96c8db95b7e63db6cfbe54d320861f519c53",
+      "bytes": 6184
     },
     {
       "path": "utils/metrics.py",
@@ -315,8 +320,8 @@
     },
     {
       "path": "utils/trainability.py",
-      "sha256": "65bf69d81e6a5f56eba1e2482ff534ccf7ea70203ce5fd1ad744112c2c458824",
-      "bytes": 3854
+      "sha256": "0fbadb2ae18b39c9f2068b20251a0f53a2555f12349fca2244441bc5111e9bf6",
+      "bytes": 7902
     },
     {
       "path": "validate_portable.py",
@@ -329,6 +334,11 @@
       "bytes": 1716
     },
     {
+      "path": "validation/CHANGELOG_FULL_V6.json",
+      "sha256": "6a178587d285ce46c354e476fe264ba3d81e3641835947337eada2a9804b9da3",
+      "bytes": 1041
+    },
+    {
       "path": "validation/validate_full_final_resume.py",
       "sha256": "25ecae06e9ad3a494a741f4c4fc746350847566a49068b35f4b878e9a9f106fb",
       "bytes": 1575
@@ -337,6 +347,11 @@
       "path": "validation/VALIDATION_FULL_V5.json",
       "sha256": "99e93ab3ecbe5d6f5e139c8d2b747963dd9114b2b0af7483f8164731f587c776",
       "bytes": 3988
+    },
+    {
+      "path": "validation/VALIDATION_FULL_V6.json",
+      "sha256": "eebdccddf0ad8826289a98f9209fa8f78bc42ea91ad3f61a99dbc2f72705be3f",
+      "bytes": 4059
     },
     {
       "path": "verify_package.py",

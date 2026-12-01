@@ -1,5 +1,8 @@
-"""Train the complete pose-window proposal against unchanged HPE-Li.
+"""Train the complete pose-window proposal (v6) against unchanged HPE-Li.
 
+v6 addresses v5 diagnostic findings (FC1 dying-ReLU decoder collapse and
+auxiliary L1/MSE gradient dominance on noisy low-confidence labels) with
+controlled ablations while preserving unchanged HPE-Li as the primary baseline.
 Native WiPose: XY + pose-TCN + geometry/motion loss. MM-Fi: verified XYZ.
 Development never evaluates test; final uses a fixed epoch and all outer train.
 """
@@ -27,12 +30,54 @@ from training import fit, SCENARIOS, pose_objective, seed_all
 from utils.experiment_archive import record_source
 from utils.losses import KinematicPoseLoss
 from utils.runtime import RunLock, Tee, atomic_json, replace_with_retry
+from utils.trainability import DecoderHealthTracker
 
 ROOT = Path(__file__).resolve().parent
 VARIANTS = {
-    'wipose': {'original':'baseline','pose_tcn':'tcn','kinematic':'xy_kinematic','full':'xy_full'},
-    'mmfi': {'original':'baseline','xyz':'xyz','pose_tcn':'xyz_tcn','kinematic':'xyz_kinematic','full':'full'},
+    'wipose': {
+        'original':       'baseline',
+        'full_v5':        'xy_full',
+        'decoder_fix':    'xy_full',
+        'loss_fix':       'xy_full',
+        'loss_scaled10x': 'xy_full',
+        'full_scaled10x': 'xy_full',
+        'pose_tcn':       'tcn',
+        'kinematic':      'xy_kinematic',
+        'full':           'xy_full',
+    },
+    'mmfi': {
+        'original':       'baseline',
+        'xyz':            'xyz',
+        'full_v5':        'full',
+        'decoder_fix':    'full',
+        'loss_fix':       'full',
+        'loss_scaled10x': 'full',
+        'full_scaled10x': 'full',
+        'pose_tcn':       'xyz_tcn',
+        'kinematic':      'xyz_kinematic',
+        'full':           'full',
+    },
 }
+VARIANT_PRESETS = {
+    'wipose': {
+        'ablation_v6': ['decoder_fix', 'loss_fix', 'full'],
+        'compare_v6':  ['original', 'decoder_fix', 'loss_fix', 'full'],
+        'all':         ['original', 'pose_tcn', 'kinematic', 'decoder_fix', 'loss_fix', 'full'],
+        'all_full':    ['original', 'full_v5', 'decoder_fix', 'loss_fix', 'loss_scaled10x', 'full_scaled10x', 'pose_tcn', 'kinematic', 'full'],
+    },
+    'mmfi': {
+        'ablation_v6': ['decoder_fix', 'loss_fix', 'full'],
+        'compare_v6':  ['original', 'xyz', 'decoder_fix', 'loss_fix', 'full'],
+        'all':         ['original', 'xyz', 'pose_tcn', 'kinematic', 'decoder_fix', 'loss_fix', 'full'],
+        'all_full':    ['original', 'xyz', 'full_v5', 'decoder_fix', 'loss_fix', 'loss_scaled10x', 'full_scaled10x', 'pose_tcn', 'kinematic', 'full'],
+    },
+}
+# Variants that keep the exact original ReLU decoder (baseline & loss-only ablations).
+RELU_DECODER_VARIANTS = {'original', 'xyz', 'full_v5', 'loss_fix', 'loss_scaled10x'}
+# Variants that reproduce exact v5 L1/MSE loss weights (0.1/0.05/0.02, unweighted).
+V5_LOSS_VARIANTS = {'full_v5', 'decoder_fix'}
+# Variants that test simple 10x downscaling of v5 L1/MSE loss (0.01/0.005/0.002, unweighted).
+SCALED10X_LOSS_VARIANTS = {'loss_scaled10x', 'full_scaled10x'}
 PATH_KEYS = ('dataset_root','dataset_zip','config','sequence_manifest','cache_dir','output','resume_suite')
 
 
@@ -48,7 +93,8 @@ def make_parser():
     p.add_argument('--joint-vector-layout',choices=['coordinate-major','joint-major'])
     p.add_argument('--mode',choices=['preflight','pilot','train'],default='preflight')
     p.add_argument('--stage',choices=['develop','final'],default='develop')
-    p.add_argument('--variants',nargs='+',default=['original','full'],help='Main comparison by default; all includes component ablations')
+    p.add_argument('--variants',nargs='+',default=['original','full'],
+                   help='Main comparison by default; presets: ablation_v6, compare_v6, all, all_full')
     p.add_argument('--seeds',nargs='+',type=int,default=None,help='Default train: 0 1 2; pilot/preflight: 0')
     p.add_argument('--epochs',type=int,default=None,help='Default train 50; pilot 2 (exercises loss warm-up)')
     p.add_argument('--window',type=int,default=8)
@@ -62,10 +108,18 @@ def make_parser():
     p.add_argument('--momentum',type=float,default=.9)
     p.add_argument('--weight-decay',type=float,default=0.)
     p.add_argument('--schedule',choices=['constant','cosine'],default='constant')
+    p.add_argument('--decoder-activation',choices=['relu','leaky_relu','gelu'],default='leaky_relu',
+                   help='Decoder activation for improved variants; original/full_v5/loss_fix always keep relu')
+    p.add_argument('--decoder-negative-slope',type=float,default=.1,help='LeakyReLU negative slope for improved decoder')
+    p.add_argument('--aux-loss-type',choices=['l1_mse','smooth_l1'],default='smooth_l1',
+                   help='Auxiliary loss formula for v6 improved-loss variants')
+    p.add_argument('--aux-beta',type=float,default=.05,help='SmoothL1 transition beta (0.05 = 50 px WiPose / 50 mm MM-Fi)')
+    p.add_argument('--no-aux-confidence-weighting',action='store_true',
+                   help='Disable clamped [0,1] confidence weighting on WiPose auxiliary terms')
     p.add_argument('--warmup-epochs',type=int,default=10)
-    p.add_argument('--lambda-bone',type=float,default=.1)
-    p.add_argument('--lambda-smooth',type=float,default=.05)
-    p.add_argument('--lambda-sym',type=float,default=.02)
+    p.add_argument('--lambda-bone',type=float,default=.02)
+    p.add_argument('--lambda-smooth',type=float,default=.02)
+    p.add_argument('--lambda-sym',type=float,default=.005)
     p.add_argument('--grad-clip',type=float,default=0.)
     p.add_argument('--select-metric',help='Default common XY MPJPE; XYZ metric allowed when original is excluded')
     p.add_argument('--device',default='cuda' if torch.cuda.is_available() else 'cpu')
@@ -82,7 +136,7 @@ def make_parser():
     p.add_argument('--parameter-check-every',type=int,default=100)
     p.add_argument('--trainability-every',type=int,default=100)
     p.add_argument('--max-steps',type=int,default=0)
-    p.add_argument('--output',type=Path,default=ROOT/'runs_full_proposal')
+    p.add_argument('--output',type=Path,default=ROOT/'runs_full_proposal_v6')
     p.add_argument('--resume-suite',type=Path)
     return p
 
@@ -91,19 +145,41 @@ def settings(args, variant, seed, resume=None):
     unit = 'px' if args.dataset=='wipose' else 'mm'
     scenario = VARIANTS[args.dataset][variant]
     use_tcn,_,kinematic = SCENARIOS[scenario]
+    decoder_activation = 'relu' if variant in RELU_DECODER_VARIANTS else args.decoder_activation
+    if not kinematic:
+        aux_loss_type = 'l1_mse'
+        aux_beta = args.aux_beta
+        aux_conf = False
+        lb, ls, lsym = 0., 0., 0.
+    elif variant in V5_LOSS_VARIANTS:
+        aux_loss_type = 'l1_mse'
+        aux_beta = args.aux_beta
+        aux_conf = False
+        lb, ls, lsym = 0.1, 0.05, 0.02
+    elif variant in SCALED10X_LOSS_VARIANTS:
+        aux_loss_type = 'l1_mse'
+        aux_beta = args.aux_beta
+        aux_conf = False
+        lb, ls, lsym = 0.01, 0.005, 0.002
+    else:
+        aux_loss_type = args.aux_loss_type
+        aux_beta = args.aux_beta
+        aux_conf = (not args.no_aux_confidence_weighting) and (args.dataset == 'wipose')
+        lb, ls, lsym = args.lambda_bone, args.lambda_smooth, args.lambda_sym
     return SimpleNamespace(**{**vars(args),
-        'full_proposal_version':5,'seed':seed,'resume':resume,'legacy_objective':False,
+        'full_proposal_version':6,'seed':seed,'resume':resume,'legacy_objective':False,
         'objective_mode':'paper_mse','metric_visibility':'all','keep_last_batch':True,
         'temporal_axis':'pose','dsk_layout':'legacy','pooling_mode':'standard',
         'temporal_block':'pose_multiscale' if use_tcn else 'legacy',
+        'decoder_activation':decoder_activation,'decoder_negative_slope':args.decoder_negative_slope,
+        'aux_loss_type':aux_loss_type,'aux_beta':aux_beta,'aux_confidence_weighting':aux_conf,
+        'track_decoder_health':True,
         'amp':args.precision=='bf16','amp_dtype':'bfloat16','symmetry_mode':'target',
         'select_metric':args.select_metric or f'MPJPE_xy_{unit}','select_mode':'min',
         'selection_policy':'final' if args.stage=='final' else 'validation',
         'evaluate_test':args.stage=='final','save_predictions':True,'preflight_only':False,
         # Explicitly inactive in baseline: serialized configs reflect actual losses.
-        'lambda_bone':args.lambda_bone if kinematic else 0.,
-        'lambda_smooth':args.lambda_smooth if kinematic else 0.,
-        'lambda_sym':args.lambda_sym if kinematic else 0.,
+        'lambda_bone':lb,'lambda_smooth':ls,'lambda_sym':lsym,
     })
 
 
@@ -112,16 +188,32 @@ def preflight_model(args, variant, bundle):
     cfg = settings(args,variant,args.seeds[0])
     use_tcn,xyz,kinematic = SCENARIOS[VARIANTS[args.dataset][variant]]
     seed_all(cfg.seed,cfg.deterministic)
-    model = STHPE(args.dataset,use_tcn,xyz,'pose',cfg.dsk_layout,cfg.pooling_mode,cfg.temporal_block).to(args.device)
+    model = STHPE(args.dataset,use_tcn,xyz,'pose',cfg.dsk_layout,cfg.pooling_mode,cfg.temporal_block,
+                  decoder_activation=cfg.decoder_activation,decoder_negative_slope=cfg.decoder_negative_slope).to(args.device)
     samples = [bundle.train[i] for i in range(min(args.batch_size,2))]
     x = torch.stack([s['input_wifi-csi'] for s in samples]).to(args.device)
     gt = torch.stack([s['output'] for s in samples]).to(args.device)
     # Match training's independent dropout RNG across architectures.
     seed_all(cfg.seed+1,cfg.deterministic)
-    model.train();prediction = model(x)[0]
-    criterion = KinematicPoseLoss(args.dataset,cfg.lambda_bone,cfg.lambda_smooth,cfg.lambda_sym,cfg.warmup_epochs).to(args.device)
+    model.train()
+    with DecoderHealthTracker(model.backbone.regression) as tracker:
+        prediction = model(x)[0]
+    criterion = KinematicPoseLoss(args.dataset,cfg.lambda_bone,cfg.lambda_smooth,cfg.lambda_sym,
+                                  cfg.warmup_epochs,aux_loss_type=cfg.aux_loss_type,aux_beta=cfg.aux_beta,
+                                  aux_confidence_weighting=cfg.aux_confidence_weighting).to(args.device)
+    grad_balance = None
     if kinematic:
-        loss,parts = criterion(prediction,gt[...,:prediction.shape[-1]],epoch=cfg.warmup_epochs,return_components=True)
+        conf = gt[..., 2] if bundle.target_format == 'xy_conf' else None
+        loss,parts = criterion(prediction,gt[...,:prediction.shape[-1]],epoch=cfg.warmup_epochs,
+                               return_components=True,confidence=conf)
+        g_mse = torch.autograd.grad(parts['L_mse'], prediction, retain_graph=True)[0].detach().reshape(-1)
+        g_aux = torch.autograd.grad(loss - parts['L_mse'], prediction, retain_graph=True)[0].detach().reshape(-1)
+        mse_norm, aux_norm = float(g_mse.norm()), float(g_aux.norm())
+        grad_balance = {
+            'aux_over_mse_pred_grad_ratio': aux_norm / mse_norm if mse_norm > 0 else None,
+            'aux_mse_pred_grad_cosine': float(torch.nn.functional.cosine_similarity(g_aux.unsqueeze(0), g_mse.unsqueeze(0)).item()) if mse_norm > 0 and aux_norm > 0 else None,
+            'total_mse_pred_grad_cosine': float(torch.nn.functional.cosine_similarity((g_mse + g_aux).unsqueeze(0), g_mse.unsqueeze(0)).item()) if mse_norm > 0 else None,
+        }
     else:
         loss = pose_objective(prediction,gt,bundle.target_format,objective_mode='paper_mse')
         parts = {'L_mse':loss}
@@ -130,7 +222,11 @@ def preflight_model(args, variant, bundle):
     if not torch.isfinite(loss) or not gradients or not all(torch.isfinite(g).all() for g in gradients):
         raise ValueError('Nonfinite loss/gradient in preflight')
     result = {'variant':variant,'input_shape':list(x.shape),'output_shape':list(prediction.shape),
+        'decoder_activation':cfg.decoder_activation,'decoder_negative_slope':cfg.decoder_negative_slope,
+        'aux_loss_type':cfg.aux_loss_type,'aux_beta':cfg.aux_beta,'aux_confidence_weighting':cfg.aux_confidence_weighting,
+        'lambdas':{'bone':cfg.lambda_bone,'smooth':cfg.lambda_smooth,'sym':cfg.lambda_sym},
         'loss':float(loss.detach()),'components':{k:float(v.detach()) for k,v in parts.items()},
+        'grad_balance_at_pred':grad_balance,'decoder_health':tracker.summary(),
         'params':sum(p.numel() for p in model.parameters()),'backward':'pass','optimizer_steps':0,
         'aux_scale_checked':1. if kinematic else 0.,'frame_source':'train only'}
     del model,x,gt,prediction,loss,parts,gradients
@@ -151,10 +247,13 @@ def compare(suite):
             meta = json.loads((path/'config.json').read_text(encoding='utf-8'))
             metrics = json.loads((path/(split+'_metrics.json')).read_text(encoding='utf-8'))
             rows.append({'variant':variant,'seed':seed,'dataset':config['dataset'],'evaluation_split':split,
+                'decoder_activation':meta.get('decoder_activation'),
+                'aux_loss_type':meta.get('aux_loss_type'),
                 'selected_epoch':metrics.get('best_epoch',metrics.get('evaluated_epoch')),
                 'train_windows':meta['train_samples'],'frames_per_update':meta['frames_per_batch'],
                 **{k:v for k,v in metrics.items() if k not in ('best_epoch','best_score','evaluated_epoch','selection_policy','evaluation_split')}})
-    metrics_keys = sorted({k for row in rows for k in row if any(k.startswith(s) for s in ('MPJPE','PA_MPJPE','PCK','R.','L.','velocity','acceleration'))})
+    metrics_keys = sorted({k for row in rows for k in row if any(k.startswith(s) for s in (
+        'MPJPE','PA_MPJPE','PCK','R.','L.','velocity','acceleration','decoder_fc1','pred_pose_std'))})
     summaries = []
     for variant in config['variants']:
         selected = [r for r in rows if r['variant']==variant]
@@ -196,11 +295,12 @@ def main(argv=None):
     else:
         args.epochs = args.epochs if args.epochs is not None else (50 if args.mode=='train' else 2)
         args.seeds = args.seeds if args.seeds is not None else ([0,1,2] if args.mode=='train' else [0])
-        if args.variants == ['all']:args.variants = list(VARIANTS[args.dataset])
+        if len(args.variants) == 1 and args.variants[0] in VARIANT_PRESETS[args.dataset]:
+            args.variants = list(VARIANT_PRESETS[args.dataset][args.variants[0]])
         stamp = datetime.now(timezone(timedelta(hours=7))).strftime('%Y%m%d_%H%M%S_%f')
         suite = args.output/f'{args.mode}_{args.dataset}_{args.stage}_{stamp}'
     if any(v not in VARIANTS[args.dataset] for v in args.variants) or len(set(args.variants))!=len(args.variants):
-        parser.error('Unknown or repeated variant; use --variants original full or --variants all')
+        parser.error('Unknown or repeated variant; use --variants original full, ablation_v6, compare_v6, or all')
     if not args.seeds or len(set(args.seeds))!=len(args.seeds) or min(args.seeds)<0:
         parser.error('Distinct nonnegative seeds required')
     if args.mode=='pilot' and args.stage=='final':parser.error('Pilot uses development only; no test tuning')
@@ -210,8 +310,8 @@ def main(argv=None):
         parser.error('MM-Fi ZIP workers need mmap cache; otherwise use --workers 0')
     if min(args.window,args.batch_size,args.eval_batch_size,args.epochs,args.cpu_threads,args.checkpoint_every,args.log_every,args.parameter_check_every)<1 or args.window<2:
         parser.error('Positive counts and window>=2 required')
-    numeric = [args.lr,args.momentum,args.weight_decay,args.grad_clip,args.lambda_bone,args.lambda_smooth,args.lambda_sym,args.validation_fraction]
-    if not all(math.isfinite(v) and v>=0 for v in numeric) or args.lr<=0 or not 0<args.validation_fraction<1:
+    numeric = [args.lr,args.momentum,args.weight_decay,args.grad_clip,args.lambda_bone,args.lambda_smooth,args.lambda_sym,args.validation_fraction,args.decoder_negative_slope,args.aux_beta]
+    if not all(math.isfinite(v) and v>=0 for v in numeric) or args.lr<=0 or not 0<args.validation_fraction<1 or not 0<args.decoder_negative_slope<1 or args.aux_beta<=0:
         parser.error('Invalid numeric hyperparameter')
     if min(args.workers,args.split_seed,args.validation_seed,args.warmup_epochs,args.max_steps,args.trainability_every)<0:
         parser.error('Negative count/seed/interval')
@@ -238,14 +338,16 @@ def main(argv=None):
                         except PackageNotFoundError:packages[name] = None
                     atomic_json(suite/'environment.json',{'python':sys.version,'platform':platform.platform(),
                         'packages':packages,'gpu':torch.cuda.get_device_name() if torch.cuda.is_available() else None})
-                    atomic_json(suite/'protocol.json',{'version':5,'main_comparison':'original vs full',
+                    atomic_json(suite/'protocol.json',{'version':6,'main_comparison':'original vs full (and ablation_v6: decoder_fix, loss_fix, full)',
                         'temporal_axis':'ordered pose frames W; not within-frame CSI samples T',
                         'dsk':'unchanged legacy in every variant; DSK correction excluded to isolate the proposal',
-                        'loss':'MSE + ramp*(lambda_bone*bone_L1 + lambda_smooth*velocity_MSE + lambda_sym*target_asymmetry_L1)',
+                        'decoder':'original/full_v5/loss_fix keep unchanged ReLU; v6 improved variants use configurable LeakyReLU (default negative_slope=0.1) to prevent FC1 dying-ReLU collapse',
+                        'loss':'Primary MSE always unweighted over all joints; v6 aux uses SmoothL1 (beta=0.05) + clamped [0,1] confidence weighting on WiPose aux terms with balanced weights 0.02/0.02/0.005 (v5 controls keep L1/MSE 0.1/0.05/0.02)',
                         'warmup':'zero-based epoch 0 has no auxiliary contribution; epoch warmup_epochs reaches full strength',
                         'selection':'fixed final epoch' if args.stage=='final' else 'common XY validation MPJPE by default; test untouched',
                         'units':'WiPose scaled pixels, XY; MM-Fi labels explicitly converted to metres, XYZ',
                         'batch_unit':'windows; effective frame batch = batch_size*window',
+                        'split_compatibility':'Identical recording-group split (seeds 41/17, W=8) to v5 so saved v5 original baseline remains comparable when protocol is unchanged',
                         'claims':'No accuracy improvement claimed before controlled real-data experiments.'})
                 bundle = proposal_bundle(args)
                 if resume:
