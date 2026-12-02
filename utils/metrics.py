@@ -13,7 +13,7 @@ class PoseMetrics:
         self.hands = (13, 16) if dataset == "mmfi" else (4, 7)
         self.labels = ("R.Hand", "L.Hand") if dataset == "mmfi" else ("R.Wrist", "L.Wrist")
         self.sums, self.counts = {}, {}
-        self.hits = {t: np.zeros(self.joints) for t in (0.2, 0.5)}
+        self.hits = {t: np.zeros(self.joints) for t in (0.05, 0.1, 0.2, 0.5)}
         self.pck_counts = np.zeros(self.joints)
         self.invalid_torso_frames = 0
         self.degenerate_gt_frames = 0
@@ -98,11 +98,12 @@ class PoseMetrics:
                 key = template.format(suffix)
                 result[key] = float(self.sums[key]/self.counts[key]) if self.counts.get(key) else None
         for threshold,hits in self.hits.items():
-            tag = int(threshold*100)
+            tag = int(round(threshold*100))
             total = self.pck_counts.sum()
             result[f"PCK{tag}"] = float(hits.sum()/total*100) if total else None
-            for label,index in zip(self.labels,self.hands):
-                result[f"{label}_PCK{tag}"] = float(hits[index]/self.pck_counts[index]*100) if self.pck_counts[index] else None
+            if threshold in (0.2, 0.5):
+                for label,index in zip(self.labels,self.hands):
+                    result[f"{label}_PCK{tag}"] = float(hits[index]/self.pck_counts[index]*100) if self.pck_counts[index] else None
         result["invalid_torso_frames"] = self.invalid_torso_frames
         result["degenerate_gt_frames"] = self.degenerate_gt_frames
         if self.coordinate_unit == 'scaled_pixel':

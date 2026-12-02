@@ -106,34 +106,96 @@ class MMFiSequenceFrames(Dataset):
         return self.raw[i]
 
 
+def build_segments(frames, groups):
+    """Build sorted contiguous recording segments without bridging frame gaps."""
+    buckets = defaultdict(list)
+    wanted = set(groups)
+    for i, (group, _, _) in enumerate(frames.records):
+        if group in wanted:
+            buckets[group].append(i)
+    segments = []
+    for _, ids in sorted(buckets.items()):
+        ids.sort(key=lambda i: frames.records[i][1])
+        cur = []
+        for i in ids:
+            if cur and frames.records[i][1] != frames.records[cur[-1]][1] + 1:
+                segments.append(tuple(cur))
+                cur = []
+            cur.append(i)
+        if cur:
+            segments.append(tuple(cur))
+    return segments
+
+
 class SequenceWindows(Dataset):
-    def __init__(self, frames, groups, width):
-        self.frames, self.width, self.windows = frames,width,[]
-        buckets = defaultdict(list)
-        wanted = set(groups)
-        for i,(group,frame,_) in enumerate(frames.records):
-            if group in wanted:
-                buckets[group].append(i)
-        available = sum(map(len,buckets.values()))
-        for group,ids in sorted(buckets.items()):
-            ids.sort(key=lambda i:frames.records[i][1])
-            # Restart at a gap, instead of accidentally joining missing frames.
-            segments = []
-            for i in ids:
-                if not segments or frames.records[i][1] != frames.records[segments[-1][-1]][1]+1:
-                    segments.append([])
-                segments[-1].append(i)
-            for segment in segments:
-                for start in range(0,len(segment)-width+1,width):
-                    self.windows.append(tuple(segment[start:start+width]))
-        self.dropped_frames = available-len(self.windows)*width
+    def __init__(self, frames, groups, width, sampling_mode='fixed'):
+        if sampling_mode not in ('fixed', 'random_offset'):
+            raise ValueError(f'Unsupported sampling_mode: {sampling_mode}')
+        self.frames = frames
+        self.width = int(width)
+        self.sampling_mode = sampling_mode
+        self.segments = build_segments(frames, groups)
+        self.windows = []
+        available = sum(len(seg) for seg in self.segments)
+        for segment in self.segments:
+            for start in range(0, len(segment) - self.width + 1, self.width):
+                self.windows.append(tuple(segment[start:start + self.width]))
+        self.fixed_windows = list(self.windows)
+        self.pilot_limit = None
+        self.dropped_frames = available - len(self.windows) * self.width
+
+    def set_epoch(self, epoch, seed=0):
+        """Deterministically resample per-segment window offsets for training epochs."""
+        if self.sampling_mode != 'random_offset':
+            return
+        rng = np.random.default_rng([int(seed), int(epoch), 8081])
+        width = self.width
+        half = max(1, width // 2)
+        windows = []
+        for segment in self.segments:
+            length = len(segment)
+            if length < width:
+                continue
+            max_offset = min(width, length - width + 1)
+            offset = int(rng.integers(0, max_offset))
+            starts = list(range(offset, length - width + 1, width))
+            if offset >= half:
+                starts.insert(0, 0)
+            if length - (starts[-1] + width) >= half:
+                starts.append(length - width)
+            for s in starts:
+                windows.append(tuple(segment[s:s + width]))
+        if self.pilot_limit is not None and len(windows) > self.pilot_limit:
+            chosen = sorted(rng.choice(len(windows), self.pilot_limit, replace=False).tolist())
+            windows = [windows[i] for i in chosen]
+        self.windows = windows
 
     def __len__(self):
         return len(self.windows)
 
-    def __getitem__(self,i):
+    def __getitem__(self, i):
         samples = [self.frames[j] for j in self.windows[i]]
-        return {key:torch.stack([s[key] for s in samples]) for key in ('input_wifi-csi','output')}
+        return {key: torch.stack([s[key] for s in samples]) for key in ('input_wifi-csi', 'output')}
+
+
+class FullCoverageSplit(Dataset):
+    """100% frame-coverage split preserving contiguous recording segments for frame & sliding-window eval."""
+    def __init__(self, frames, segments, record_keys=None):
+        self.frames = frames
+        self.segments = [tuple(seg) for seg in segments]
+        self.indices = [i for seg in self.segments for i in seg]
+        self.keys = list(record_keys) if record_keys is not None else None
+        self.segment_slices = []
+        offset = 0
+        for seg in self.segments:
+            self.segment_slices.append((offset, offset + len(seg)))
+            offset += len(seg)
+
+    def __len__(self):
+        return len(self.indices)
+
+    def __getitem__(self, i):
+        return self.frames[self.indices[i]]
 
 
 def cache_frames(raw, indices, cache_root, fingerprint):
@@ -177,27 +239,63 @@ def cache_frames(raw, indices, cache_root, fingerprint):
 def proposal_bundle(args):
     if args.window < 2:
         raise ValueError('Full proposal requires W>=2 ordered pose frames')
+    wipose_split = getattr(args, 'wipose_split', None) or 'group_70_30'
+    eval_coverage = getattr(args, 'eval_coverage', None) or 'window'
+    train_window_sampling = getattr(args, 'train_window_sampling', None) or 'fixed'
+    variants = list(getattr(args, 'variants', []) or [])
+    has_frame_variants = any(v in ('original_paper_exact', 'original_fair_64') for v in variants)
     if args.dataset == 'wipose':
         if args.dataset_zip:
             raise ValueError('Extract WiPose into Train/ and Test/ first')
+        if wipose_split not in ('group_70_30', 'official'):
+            raise ValueError(f'Unsupported wipose_split: {wipose_split}')
         raw = WiPoseSequenceFrames(args.dataset_root,args.joint_vector_layout,args.sequence_manifest)
-        groups = sorted({r[0] for r in raw.records})
-        outer_train,test = train_test_split(groups,test_size=.3,random_state=args.split_seed)
+        if wipose_split == 'official':
+            outer_train = sorted({r[0] for r in raw.records if r[2].startswith('Train/')})
+            test = sorted({r[0] for r in raw.records if r[2].startswith('Test/')})
+            if not outer_train or not test or (set(outer_train) & set(test)):
+                raise ValueError('Official WiPose Train/ and Test/ recording groups must be nonempty and disjoint')
+            origin = 'official WiPose Train/ and Test/ folders (recording-group disjoint; 80/20 on full release)'
+        else:
+            groups = sorted({r[0] for r in raw.records})
+            outer_train,test = train_test_split(groups,test_size=.3,random_state=args.split_seed)
+            origin = '70/30 recording groups; frame percentages may differ from 70/30'
         target_format,unit = 'xy_conf','scaled_pixel'
-        origin = '70/30 recording groups; frame percentages may differ from 70/30'
     else:
         raw = MMFiSequenceFrames(args)
         outer_train,test = raw.outer_train,raw.test
         target_format,unit = 'xyz','m'
         origin = f'outer train/test sequences from MM-Fi config ({raw.mmfi_protocol}/{raw.mmfi_split}); heldout is test'
     if args.stage == 'develop':
-        train,val = train_test_split(sorted(outer_train),test_size=args.validation_fraction,random_state=args.validation_seed)
+        strat = None
+        if args.dataset == 'wipose' and wipose_split == 'official':
+            actions = [g.split('_')[0] for g in sorted(outer_train)]
+            counts = defaultdict(int)
+            for a in actions:
+                counts[a] += 1
+            n_val = max(1, int(round(len(outer_train) * args.validation_fraction)))
+            if len(counts) > 1 and min(counts.values()) >= 2 and n_val >= len(counts):
+                strat = actions
+        train,val = train_test_split(sorted(outer_train),test_size=args.validation_fraction,
+                                     random_state=args.validation_seed,stratify=strat)
     else:
         train,val = outer_train,[]
     groups_by_split = {k:sorted(v) for k,v in [('train',train),('val',val),('test',test)]}
     if set(train)&set(val) or set(train)&set(test) or set(val)&set(test):
         raise ValueError('Sequence split overlap')
-    sets = {name:SequenceWindows(raw,groups,args.window) for name,groups in groups_by_split.items()}
+    sets = {
+        name: SequenceWindows(raw, groups, args.window,
+                              sampling_mode=train_window_sampling if name == 'train' else 'fixed')
+        for name, groups in groups_by_split.items()
+    }
+    full_splits = {
+        name: FullCoverageSplit(
+            raw,
+            sets[name].segments,
+            [raw.records[i][2] for seg in sets[name].segments for i in seg],
+        ) if groups_by_split[name] else None
+        for name in ('train', 'val', 'test')
+    }
     full_counts = {name:len(ds) for name,ds in sets.items()}
     if args.mode == 'pilot':
         for name,count in [('train',args.pilot_train_windows),('val',args.pilot_eval_windows)]:
@@ -205,6 +303,13 @@ def proposal_bundle(args):
             rng = np.random.default_rng(args.split_seed+(0 if name=='train' else 1))
             chosen = sorted(rng.choice(len(ds),min(count,len(ds)),replace=False).tolist())
             ds.windows = [ds.windows[i] for i in chosen]
+            ds.fixed_windows = list(ds.windows)
+            ds.pilot_limit = len(ds.windows)
+            if full_splits[name] is not None and ds.windows:
+                pilot_segs = [w for w in ds.windows]
+                full_splits[name] = FullCoverageSplit(
+                    raw, pilot_segs, [raw.records[i][2] for seg in pilot_segs for i in seg]
+                )
     split = {'protocol':'full_proposal_sequence_v5','dataset':args.dataset,'stage':args.stage,'origin':origin,
         'order_source':raw.order_source,'split_seed':args.split_seed,'validation_seed':args.validation_seed,
         'validation_fraction':args.validation_fraction,'outer_train_groups':sorted(outer_train),
@@ -216,15 +321,38 @@ def proposal_bundle(args):
         'limits':['sequence-group protocol, not the historical random-frame 70/30 benchmark',
                   'noncausal ordered windows; velocity/acceleration per frame, not per second',
                   'all joints; XY confidence is neither Z nor a loss weight']}
+    if wipose_split != 'group_70_30' or eval_coverage != 'window' or train_window_sampling != 'fixed':
+        split['wipose_split'] = wipose_split
+        split['eval_coverage'] = eval_coverage
+        split['train_window_sampling'] = train_window_sampling
+        split['full_frame_counts'] = {k: (len(v) if v is not None else 0) for k, v in full_splits.items()}
     signature = digest(split)
     active = ['train','val'] if args.stage=='develop' else ['train','test']
     if any(not len(sets[k]) for k in active) or len(sets['train']) < args.batch_size:
         raise ValueError('Insufficient complete sequence windows; inspect groups/gaps or reduce batch/window')
+    cache_all_frames = (eval_coverage == 'full' or train_window_sampling == 'random_offset'
+                        or has_frame_variants or (args.dataset == 'wipose' and wipose_split == 'official'))
     if args.cache == 'mmap' and args.mode != 'preflight':
-        indices = sorted({i for k in active for w in sets[k].windows for i in w})
+        if cache_all_frames:
+            indices = sorted({i for k in active if full_splits[k] is not None for i in full_splits[k].indices})
+        else:
+            indices = sorted({i for k in active for w in sets[k].windows for i in w})
         cached,remap = cache_frames(raw,indices,args.cache_dir,raw.signature)
         for name in active:
             sets[name].windows = [tuple(remap[i] for i in w) for w in sets[name].windows]
+            sets[name].fixed_windows = [tuple(remap[i] for i in w) for w in sets[name].fixed_windows]
+            sets[name].segments = [tuple(remap[i] for i in seg) for seg in sets[name].segments if all(i in remap for i in seg)]
             sets[name].frames = cached
-    return Bundle(sets['train'],sets['val'] if val else None,sets['test'],target_format,
-                  signature,split,args.window,unit)
+            if full_splits[name] is not None and cache_all_frames:
+                remapped_segs = [tuple(remap[i] for i in seg) for seg in full_splits[name].segments]
+                full_splits[name] = FullCoverageSplit(cached, remapped_segs, full_splits[name].keys)
+    bundle = Bundle(sets['train'],sets['val'] if val else None,sets['test'],target_format,
+                    signature,split,args.window,unit)
+    bundle.full_splits = full_splits
+    bundle.att_wipose_split50 = None
+    if args.dataset == 'wipose' and wipose_split == 'official' and full_splits['test'] is not None and len(full_splits['test']) >= 2:
+        # Exact 50/50 split of Test/ matching att_wipose.py (random_state=41) on deterministic file order.
+        val50, test50 = train_test_split(np.arange(len(full_splits['test'])), test_size=0.5, random_state=41)
+        bundle.att_wipose_split50 = {'val_indices': sorted(int(i) for i in val50),
+                                     'test_indices': sorted(int(i) for i in test50)}
+    return bundle

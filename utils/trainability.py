@@ -141,9 +141,9 @@ class TemporalMonitor:
             if not self.capture:
                 return
             x = inputs[0].detach().float()
-            residual = output.detach().float() - x
+            out = output.detach().float()
             input_norm = float(torch.linalg.vector_norm(x))
-            residual_norm = float(torch.linalg.vector_norm(residual))
+            residual_norm = float(torch.linalg.vector_norm(out - x if out.shape == x.shape else out))
             self.extra_forward[ename] = {
                 'input_norm': input_norm,
                 'residual_norm': residual_norm,
@@ -215,7 +215,9 @@ class TemporalMonitor:
     def _summarize_groups(parameters, initial_map, before_map, grad_map):
         groups = {}
         for name, p in parameters.items():
-            group = 'gate' if name == 'alpha' else 'projection' if name.startswith('fusion.2.') else 'trunk'
+            group = ('gate' if name == 'alpha'
+                     else 'projection' if (name.startswith('fusion.2.') or name.startswith('out_proj.'))
+                     else 'trunk')
             row = groups.setdefault(group, dict(parameters=0, gradient_sq=0., update_sq=0.,
                 initial_sq=0., change_sq=0., changed_elements=0, missing_gradient_tensors=0))
             current = p.detach().cpu()

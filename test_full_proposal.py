@@ -16,8 +16,11 @@ from dataset_lib.proposal_data import SequenceWindows, WiPoseSequenceFrames, pro
 from model import STHPE
 from model.HPE_Wipose import HPEWiPoseModel
 from model.HPE_no_denoiser import OriginalHPE
-from model.tcn_block import MultiScaleDilatedTCN, PoseMultiScaleTCNv7, PoseEmbeddingRefiner
-from model.wide_decoder import WideStabilizedDecoder
+from model.tcn_block import (
+    MultiScaleDilatedTCN, PoseMultiScaleTCNv7, PoseEmbeddingRefiner,
+    PoseSubcarrierTCNv8, TemporalSelfAttentionBlock,
+)
+from model.wide_decoder import WideStabilizedDecoder, SkeletonCouplingHead
 from run_full_proposal import make_parser, settings, preflight_model, main, apply_recipe
 from training import fit, seed_all, apply_csi_augmentation
 from utils.losses import KinematicPoseLoss
@@ -501,6 +504,135 @@ class DataAndRunTests(unittest.TestCase):
         self.assertFalse(pf['aux_confidence_weighting'])
         self.assertGreater(pf['active_params'],0)
         self.assertIn('L_rel',pf['components'])
+
+
+    def test_v8_architecture_residual_subcarrier_tcn_attn_skeleton_and_w1(self):
+        for dataset, shape, joints, xyz in [('wipose', (9, 30, 5), 18, False), ('mmfi', (3, 114, 10), 17, True)]:
+            seed_all(41)
+            m_dec = STHPE(dataset, False, xyz, 'pose', 'corrected', 'standard', 'legacy',
+                          decoder_type='wide_ln_v8', decoder_hidden_dim=160, sk_residual=True).eval()
+            seed_all(41)
+            m_full = STHPE(dataset, True, xyz, 'pose', 'corrected', 'standard', 'pose_subcarrier_v8',
+                           decoder_type='wide_ln_v8', decoder_hidden_dim=160, sk_residual=True).eval()
+            x8 = torch.randn(2, 8, *shape)
+            with torch.no_grad():
+                torch.testing.assert_close(m_dec(x8)[0], m_full(x8)[0], rtol=0, atol=0)
+                # Supports arbitrary lengths including W=1, 2, 7 for 100% segment eval.
+                for width in (1, 2, 7):
+                    yw = m_full(torch.randn(2, width, *shape))[0]
+                    self.assertEqual(yw.shape, (2, width, joints, 3 if xyz else 2))
+                    self.assertTrue(torch.isfinite(yw).all())
+            # Verify 2-step gradient flow into TCN, TemporalSelfAttention, Refiner, and SkeletonCouplingHead.
+            m_full.train()
+            opt = torch.optim.AdamW(m_full.parameters(), lr=1e-3)
+            target = torch.rand(2, 8, joints, 3 if xyz else 2)
+            lossfn = KinematicPoseLoss(dataset, 0.04, 0.08, 0.015, warmup_epochs=1,
+                                       aux_loss_type='charbonnier', aux_confidence_weighting=(dataset == 'wipose'),
+                                       lambda_rel=0.12, primary_loss='charbonnier_mpjpe',
+                                       primary_eps=1e-3, primary_conf_floor=0.30 if dataset == 'wipose' else 1.0)
+            conf = torch.full((2, 8, joints), 0.7) if dataset == 'wipose' else None
+            for step in range(2):
+                opt.zero_grad(set_to_none=True)
+                pred = m_full(x8)[0]
+                loss, parts = lossfn(pred, target, epoch=1, return_components=True, confidence=conf)
+                self.assertIn('L_primary', parts)
+                self.assertIn('L_rel', parts)
+                self.assertTrue(torch.isfinite(loss))
+                loss.backward()
+                if step == 1:
+                    self.assertGreater(sum(float(p.grad.abs().sum()) for p in m_full.tcn.branches.parameters()), 0.0)
+                    self.assertGreater(float(m_full.backbone.regression.temporal_attn.qkv.weight.grad.abs().sum()), 0.0)
+                    self.assertGreater(float(m_full.backbone.regression.skeleton_head.joint_proj.weight.grad.abs().sum()), 0.0)
+                opt.step()
+
+    def test_v8_charbonnier_mpjpe_confidence_floor_and_pck_thresholds(self):
+        torch.manual_seed(31)
+        y = torch.rand(2, 8, 18, 2) * 0.4 + 0.1
+        pred = y + 0.02 * torch.randn_like(y)
+        y_noisy = y.clone(); y_noisy[:, :, 17, :] += 0.40
+        conf = torch.ones(2, 8, 18); conf[:, :, 17] = 0.05
+        fn_unw = KinematicPoseLoss('wipose', 0.04, 0.08, 0.015, warmup_epochs=1,
+                                   aux_loss_type='charbonnier', aux_confidence_weighting=False,
+                                   lambda_rel=0.12, primary_loss='charbonnier_mpjpe',
+                                   primary_eps=1e-3, primary_conf_floor=1.0)
+        fn_flr = KinematicPoseLoss('wipose', 0.04, 0.08, 0.015, warmup_epochs=1,
+                                   aux_loss_type='charbonnier', aux_confidence_weighting=True,
+                                   lambda_rel=0.12, primary_loss='charbonnier_mpjpe',
+                                   primary_eps=1e-3, primary_conf_floor=0.30)
+        p1 = pred.clone().requires_grad_(True)
+        p2 = pred.clone().requires_grad_(True)
+        l1, c1 = fn_unw(p1, y_noisy, epoch=1, return_components=True, confidence=conf)
+        l2, c2 = fn_flr(p2, y_noisy, epoch=1, return_components=True, confidence=conf)
+        self.assertLess(float(c2['L_primary']), float(c1['L_primary']))
+        l2.backward()
+        # Floor=0.30 guarantees noisy joint still gets clean nonzero gradient (never abandoned).
+        self.assertGreater(float(p2.grad[:, :, 17, :].abs().sum()), 0.0)
+
+    def test_v8_official_wipose_split_100pct_coverage_and_resume(self):
+        # Build fixture with multi-action Train/ & Test/ including short segments (L=1 and L=3) to stress 100% eval!
+        odata = self.root/'official_wipose'; odata.mkdir()
+        rng = np.random.default_rng(77)
+        actions = ['walk', 'bend']
+        for gi in range(16):
+            act = actions[gi % 2]
+            split = 'Train' if gi < 12 else 'Test'
+            d = odata/split; d.mkdir(exist_ok=True)
+            # Include short segment L=1 and gap inside Test to verify 100.00% coverage!
+            if gi == 14:
+                frames = [1]  # L=1 isolated segment!
+            elif gi == 15:
+                frames = [1, 2, 3, 10, 11, 12, 13, 14, 15]  # L=3 + gap + L=6!
+            else:
+                frames = list(range(1, 11))  # L=10
+            for f in frames:
+                xy = rng.uniform(100, 400, (2, 18)).astype('float32')
+                conf = rng.uniform(0.2, 1.0, (1, 18)).astype('float32')
+                pose = np.concatenate((xy, conf), axis=0).reshape(-1)
+                scipy.io.savemat(d/f'{act}_{gi:03d}-frame{f:03d}.mat',
+                                 {'CSI': rng.uniform(1, 30, (5, 30, 3, 3)).astype('float32'), 'SkeletonPoints': pose})
+        expected_test_frames = 10 + 10 + 1 + 9  # 30 frames total across 4 Test groups
+        # 1. End-to-end official_v8 4-row home-turf benchmark in stage final!
+        rc = main(['--recipe', 'v8', '--wipose-split', 'official', '--dataset-root', str(odata),
+                   '--mode', 'train', '--stage', 'final', '--variants', 'official_v8',
+                   '--epochs', '2', '--seeds', '0', '--window', '4', '--batch-size', '2',
+                   '--eval-batch-size', '2', '--warmup-epochs', '1', '--lr-warmup-epochs', '1',
+                   '--device', 'cpu', '--cache', 'mmap', '--cache-dir', str(self.root/'ocache'),
+                   '--output', str(self.root/'oruns'), '--trainability-every', '1'])
+        self.assertEqual(rc, 0)
+        suite = next((self.root/'oruns').iterdir())
+        comp = json.loads((suite/'comparison.json').read_text(encoding='utf-8'))
+        self.assertEqual(comp['status'], 'complete')
+        self.assertEqual([r['variant'] for r in comp['rows']],
+                         ['original_paper_exact', 'original_fair_64', 'v8_mse', 'v8_full'])
+        for row in comp['rows']:
+            self.assertEqual(row['evaluated_frames'], expected_test_frames)
+            self.assertEqual(row['split50_evaluated_frames'], expected_test_frames // 2)
+            for k in ('MPJPE_xy_px', 'PA_MPJPE_xy_px', 'PCK5', 'PCK10', 'PCK20', 'PCK50',
+                      'velocity_xy_px_per_frame', 'acceleration_xy_px_per_frame2',
+                      'split50_MPJPE_xy_px', 'split50_PCK20'):
+                self.assertIsNotNone(row.get(k), f'{row["variant"]} missing {k}')
+                self.assertTrue(np.isfinite(row[k]), f'{row["variant"]} nonfinite {k}')
+        # Verify v8_full trainability tracked attn, refiner, skeleton_head.
+        v8_trace = [json.loads(line) for line in (suite/'seed_0/v8_full/trainability.jsonl').read_text(encoding='utf-8').splitlines()]
+        for key in ('attn', 'refiner', 'skeleton_head'):
+            self.assertIn(key, v8_trace[-1]['extra_temporal'])
+        # 2. Verify RandomOffsetSequenceWindows deterministic mid-epoch resume bit-parity!
+        a = make_parser().parse_args(['--recipe', 'v8', '--wipose-split', 'official',
+            '--dataset-root', str(odata), '--mode', 'train', '--stage', 'develop',
+            '--window', '4', '--batch-size', '2', '--eval-batch-size', '2', '--epochs', '2',
+            '--warmup-epochs', '1', '--lr-warmup-epochs', '1', '--device', 'cpu', '--cache', 'off',
+            '--checkpoint-every', '2', '--trainability-every', '1'])
+        a.seeds = [0]; a.source_fingerprint = 'test-v8-resume'; apply_recipe(a)
+        b_full = proposal_bundle(a)
+        wdir, rdir = self.root/'v8_whole', self.root/'v8_resumed'; wdir.mkdir(); rdir.mkdir()
+        self.assertEqual(fit(settings(a, 'v8_full', 0), 'wipose', 'xy_full', b_full, wdir), 'complete')
+        short = settings(a, 'v8_full', 0); short.max_steps = 2
+        self.assertEqual(fit(short, 'wipose', 'xy_full', b_full, rdir), 'interrupted')
+        self.assertEqual(fit(settings(a, 'v8_full', 0, rdir/'last.pt'), 'wipose', 'xy_full', b_full, rdir), 'complete')
+        xw, xr = [torch.load(p/'last.pt', weights_only=True) for p in (wdir, rdir)]
+        self.assertEqual(xw['cursor'], xr['cursor'])
+        for k in xw['model']:
+            torch.testing.assert_close(xw['model'][k], xr['model'][k], rtol=0, atol=0)
 
 
 if __name__=='__main__':

@@ -1,397 +1,323 @@
 {
-  "release": "ST-DSKPose-Full-v7",
-  "date": "2026-12-02",
-  "parent_commit": "776cfc23dc4a48cbe12e78124e647d894c4f94ea",
+  "release": "ST-DSKPose-Full-v8",
+  "date": "2026-12-03",
+  "parent_commit": "38480e120b0a282ea2aaf2cb36a3d6b56bfe21f2",
   "files": [
     {
       "path": ".gitignore",
-      "sha256": "cd261197db3073ca6b487a5a1195e19b04017c45a9f31b6e221fd5085fbc738a",
-      "bytes": 457
+      "sha256": "cd261197db3073ca6b487a5a1195e19b04017c45a9f31b6e221fd5085fbc738a"
     },
     {
       "path": "ERROR_LOG.md",
-      "sha256": "dfce39fedff7115987b98f21012ea0a045c839150044663e8f952b27d43e8929",
-      "bytes": 4080
+      "sha256": "dfce39fedff7115987b98f21012ea0a045c839150044663e8f952b27d43e8929"
     },
     {
       "path": "README.md",
-      "sha256": "6221cc099d6550602de7f62a42f2a840e41b6088ff3593a5618ebdd90c536366",
-      "bytes": 8753
+      "sha256": "71404d0f02c8147b699f13f0f3b2a874de6bb9d678957aefff0ced4a3edffa49"
     },
     {
       "path": "benchmark_wipose_io.py",
-      "sha256": "6dcd2851657ad23a413b654e935563f95fa7dd2cd7ff4b1204e5a23504e60d76",
-      "bytes": 3216
+      "sha256": "6dcd2851657ad23a413b654e935563f95fa7dd2cd7ff4b1204e5a23504e60d76"
     },
     {
       "path": "dataset_lib/__init__.py",
-      "sha256": "8dda7b1d88f6f93b4fd2938eb51e467a9b1896ebc1325c18c903040edb55b522",
-      "bytes": 176
+      "sha256": "8dda7b1d88f6f93b4fd2938eb51e467a9b1896ebc1325c18c903040edb55b522"
     },
     {
       "path": "dataset_lib/config.yaml",
-      "sha256": "a2fdc25c257ef31e75f94a81c367da9a3cd18cd1ac157f42d1014082bc023e15",
-      "bytes": 3131
+      "sha256": "a2fdc25c257ef31e75f94a81c367da9a3cd18cd1ac157f42d1014082bc023e15"
     },
     {
       "path": "dataset_lib/mmfi.py",
-      "sha256": "4cd487fe7ecf9849f6f7b5e4efa1b347da3750df7ca985225c7d8c841f110289",
-      "bytes": 17844
+      "sha256": "4cd487fe7ecf9849f6f7b5e4efa1b347da3750df7ca985225c7d8c841f110289"
     },
     {
       "path": "dataset_lib/mmfi_zip.py",
-      "sha256": "df3200e2fa621f37bfd496fcdae93a1c140f6a1024b52b302548c2e552bd41d2",
-      "bytes": 2805
+      "sha256": "df3200e2fa621f37bfd496fcdae93a1c140f6a1024b52b302548c2e552bd41d2"
     },
     {
       "path": "dataset_lib/proposal_data.py",
-      "sha256": "65d5ab9ffd666778f880f567da41a155314eff6f0b17e93e38c5777793e52d3e",
-      "bytes": 12662
+      "sha256": "fb300e636afc313e49bce59bfb1b0d0310ea9c7192b0977709a4d32ac7bf5ca4"
     },
     {
       "path": "dataset_lib/training_data.py",
-      "sha256": "bfd2bb86345b8425069edc5ed637c8be68223358508ff11dd5049fea08d9cf6d",
-      "bytes": 11787
+      "sha256": "bfd2bb86345b8425069edc5ed637c8be68223358508ff11dd5049fea08d9cf6d"
     },
     {
       "path": "docs/DATA_FORMAT.md",
-      "sha256": "26d8e9abff6c320c1e7211fae677a82857b6e3749e1bd036c978d81cfddcf162",
-      "bytes": 2590
+      "sha256": "26d8e9abff6c320c1e7211fae677a82857b6e3749e1bd036c978d81cfddcf162"
     },
     {
       "path": "docs/ERROR_LOG.md",
-      "sha256": "7cb766bfb874a697541bc63edd1793cb6a729cc90fcd725934ec38f7cdccbfb9",
-      "bytes": 14182
+      "sha256": "7cb766bfb874a697541bc63edd1793cb6a729cc90fcd725934ec38f7cdccbfb9"
     },
     {
       "path": "docs/EXPERIMENTS.md",
-      "sha256": "605135ed870de04310d4da2eac3d35bd52e5bbdec988d39745daba8b751cde4f",
-      "bytes": 3917
+      "sha256": "605135ed870de04310d4da2eac3d35bd52e5bbdec988d39745daba8b751cde4f"
     },
     {
       "path": "docs/README_V2.md",
-      "sha256": "068802c387da76ff07cb9653eb9bbe45850b368cecb661fa676de2f44f93309b",
-      "bytes": 12227
+      "sha256": "068802c387da76ff07cb9653eb9bbe45850b368cecb661fa676de2f44f93309b"
     },
     {
       "path": "docs/README_V4.md",
-      "sha256": "f367c5de99941100f01fed9ad86c7aca89d35501f6d729cc2ec5cd7a1f10dc10",
-      "bytes": 7177
+      "sha256": "f367c5de99941100f01fed9ad86c7aca89d35501f6d729cc2ec5cd7a1f10dc10"
     },
     {
       "path": "docs/README_V5.md",
-      "sha256": "1a9871d95914ec1c31637a4c4bef4c237d84b488d4162c157cd9faf9ee0d95dc",
-      "bytes": 8655
+      "sha256": "1a9871d95914ec1c31637a4c4bef4c237d84b488d4162c157cd9faf9ee0d95dc"
     },
     {
       "path": "docs/README_V6.md",
-      "sha256": "3c2f46a267063128d158012a2b5b4fa7c73e0ad30e3bde8f0af3440a956cca7c",
-      "bytes": 9276
+      "sha256": "3c2f46a267063128d158012a2b5b4fa7c73e0ad30e3bde8f0af3440a956cca7c"
+    },
+    {
+      "path": "docs/README_V7.md",
+      "sha256": "6221cc099d6550602de7f62a42f2a840e41b6088ff3593a5618ebdd90c536366"
     },
     {
       "path": "docs/SO_SANH_CODE_CU_MOI.md",
-      "sha256": "84cc553d8eac0ef27f007a705c42f0d61fbfb0b67b445f3c1e563db725a36ee2",
-      "bytes": 5266
+      "sha256": "84cc553d8eac0ef27f007a705c42f0d61fbfb0b67b445f3c1e563db725a36ee2"
     },
     {
       "path": "docs/UPSTREAM_README.md",
-      "sha256": "f3c15ed2c1c0defdbcaf41bb1487e1c6da24417a43c83ce80c132a936fa01085",
-      "bytes": 3138
+      "sha256": "f3c15ed2c1c0defdbcaf41bb1487e1c6da24417a43c83ce80c132a936fa01085"
     },
     {
       "path": "docs/V2_CHANGELOG.md",
-      "sha256": "b1626bf92c5036f721ad2d512683ce809b4081c3f574389acd1a535edd454464",
-      "bytes": 3719
+      "sha256": "b1626bf92c5036f721ad2d512683ce809b4081c3f574389acd1a535edd454464"
     },
     {
       "path": "docs/WIPOSE_PAPER_PROTOCOL.md",
-      "sha256": "c1fcd2fbcb15996ac0eba572d5a52ead91aea40fe1b9a063cf3fc96788d27c98",
-      "bytes": 7733
+      "sha256": "c1fcd2fbcb15996ac0eba572d5a52ead91aea40fe1b9a063cf3fc96788d27c98"
     },
     {
       "path": "docs/WIPOSE_PAPER_V2.md",
-      "sha256": "469ec984cb7f68723818289464f3b349a77301eb9fcc6131daa148f740c3c110",
-      "bytes": 6714
+      "sha256": "469ec984cb7f68723818289464f3b349a77301eb9fcc6131daa148f740c3c110"
     },
     {
       "path": "docs/WIPOSE_TRIAL.md",
-      "sha256": "f42601f7f5256ff50ce2a165584e510a1068860b6e53f93f87e05613a65989c4",
-      "bytes": 6818
+      "sha256": "f42601f7f5256ff50ce2a165584e510a1068860b6e53f93f87e05613a65989c4"
     },
     {
       "path": "model/HPE_Wipose.py",
-      "sha256": "248d5f82427d935514f4eeb6a6760567d92f388cdf7be62eea6d81ba4c1c533d",
-      "bytes": 2425
+      "sha256": "248d5f82427d935514f4eeb6a6760567d92f388cdf7be62eea6d81ba4c1c533d"
     },
     {
       "path": "model/HPE_no_denoiser.py",
-      "sha256": "891c4cb4ed8cc38eb1fb60d9e564eb060c92c4e3ea5b8dd241eafcb5bf5a6b3d",
-      "bytes": 1737
+      "sha256": "891c4cb4ed8cc38eb1fb60d9e564eb060c92c4e3ea5b8dd241eafcb5bf5a6b3d"
     },
     {
       "path": "model/__init__.py",
-      "sha256": "60cf7cc9f0729ad4a274d92634b5ea29e6eedcd80154704e2b17c4e0044ddee9",
-      "bytes": 109
+      "sha256": "60cf7cc9f0729ad4a274d92634b5ea29e6eedcd80154704e2b17c4e0044ddee9"
     },
     {
       "path": "model/st_hpe.py",
-      "sha256": "8611076932655ef41a18d37a45d91f58730d6aea083a4674dd099b194b1ade9f",
-      "bytes": 8506
+      "sha256": "c0bdd60ee9a08848d862ba19fbb465747054528dd46bfead3406f9f42ef69ed1"
     },
     {
       "path": "model/tcn_block.py",
-      "sha256": "e2579bfd81461cd6bb5f58a1dc878f09ce37ec1ecd5f206b92c34fee215f4fb2",
-      "bytes": 7299
+      "sha256": "db85619ddcf3971b3946e06b1b862c3d3c63bd46b79f86a63661fc9fe0fd0791"
     },
     {
       "path": "model/utils/SKNet.py",
-      "sha256": "176aa13fa587ed28d0ffa23d3b3619418af6d0101cbb8357a24b86763be1d03f",
-      "bytes": 8831
+      "sha256": "176aa13fa587ed28d0ffa23d3b3619418af6d0101cbb8357a24b86763be1d03f"
     },
     {
       "path": "model/utils/__init__.py",
-      "sha256": "ba5496b5a0981ed17acdafd66ab817b4a2c0f15b788d5a94b3e34858960e0fb2",
-      "bytes": 71
+      "sha256": "ba5496b5a0981ed17acdafd66ab817b4a2c0f15b788d5a94b3e34858960e0fb2"
     },
     {
       "path": "model/utils/regression.py",
-      "sha256": "a6e11882582ed7126a165b8916c42fcaa786d2b657e9bf6257544bd4ed4a534d",
-      "bytes": 1161
+      "sha256": "a6e11882582ed7126a165b8916c42fcaa786d2b657e9bf6257544bd4ed4a534d"
     },
     {
       "path": "model/utils/utils.py",
-      "sha256": "4981bf207b485cb7289c25b805f7eb42944e378d31a729c4e073789f947bd214",
-      "bytes": 4706
+      "sha256": "4981bf207b485cb7289c25b805f7eb42944e378d31a729c4e073789f947bd214"
     },
     {
       "path": "model/wide_decoder.py",
-      "sha256": "ff7bcd87ceb0bcd5f8f7930925cdead411c2f0a3f95aa9d42667de5ce36a2ef4",
-      "bytes": 3401
+      "sha256": "ddd42a66308d818d8b687fa8ab793d7c7e25296c8a4ae9a922a8c0728f67f9de"
     },
     {
       "path": "probe_trainability.py",
-      "sha256": "0d03980b33cdd1a8a78bd8005b37c70fdfb54887696c2cf4988a8beff1b32cad",
-      "bytes": 9190
+      "sha256": "0d03980b33cdd1a8a78bd8005b37c70fdfb54887696c2cf4988a8beff1b32cad"
     },
     {
       "path": "requirements-wipose-trial.txt",
-      "sha256": "f6634eda7dd008fc6d291c3d2a73d812d2a27f6aaccddf286228c74aa81d81cd",
-      "bytes": 128
+      "sha256": "f6634eda7dd008fc6d291c3d2a73d812d2a27f6aaccddf286228c74aa81d81cd"
     },
     {
       "path": "requirements-wipose.txt",
-      "sha256": "9a3839fb4b7158d2681ec020760cc6ec3e14d0dea99b8b6fc41cfbfa7ef88128",
-      "bytes": 49
+      "sha256": "9a3839fb4b7158d2681ec020760cc6ec3e14d0dea99b8b6fc41cfbfa7ef88128"
     },
     {
       "path": "requirements.txt",
-      "sha256": "bb1dd251cd5a03b1aab906dadf8c782b59a7b20371b9a898010b57e90114e7f4",
-      "bytes": 121
+      "sha256": "bb1dd251cd5a03b1aab906dadf8c782b59a7b20371b9a898010b57e90114e7f4"
     },
     {
       "path": "run_experiments.py",
-      "sha256": "31c103bf027cea31a15d6bbb2c56d16744b385a1341c54c8be3c4185ef7ee25f",
-      "bytes": 203
+      "sha256": "31c103bf027cea31a15d6bbb2c56d16744b385a1341c54c8be3c4185ef7ee25f"
     },
     {
       "path": "run_full_proposal.py",
-      "sha256": "a32bf817c23f8dd51ef2c6030aa2a7a4e78c0230ac7471b09b13cfe2b50e87ed",
-      "bytes": 32872
+      "sha256": "e23480b489369f6a585020670c5a4bf4123d20111238ff6a520a83ac0884b8cd"
     },
     {
       "path": "run_wipose_ablation.py",
-      "sha256": "507010045dc8b7cde2a34c2fcd572704d44c21e778d59dc66b2d21fd1cab305d",
-      "bytes": 17840
+      "sha256": "507010045dc8b7cde2a34c2fcd572704d44c21e778d59dc66b2d21fd1cab305d"
     },
     {
       "path": "run_wipose_comparison.py",
-      "sha256": "9bf84a9511d62342d9981d6231c3d4a5ebd0866162cd35efbdd969aec16657fd",
-      "bytes": 13904
+      "sha256": "9bf84a9511d62342d9981d6231c3d4a5ebd0866162cd35efbdd969aec16657fd"
     },
     {
       "path": "run_wipose_paper.py",
-      "sha256": "d7b7d6d2acff2a71ada98c84704c5eb2bd12068f7ff60beb6d3486af70d0c04c",
-      "bytes": 14072
+      "sha256": "d7b7d6d2acff2a71ada98c84704c5eb2bd12068f7ff60beb6d3486af70d0c04c"
     },
     {
       "path": "test_atomic_retry.py",
-      "sha256": "a0b780d99f77dc5371b7ee70566b2fa0a4df5ee006640816bd9ca5df7e3302d7",
-      "bytes": 2334
+      "sha256": "a0b780d99f77dc5371b7ee70566b2fa0a4df5ee006640816bd9ca5df7e3302d7"
     },
     {
       "path": "test_cuda_pilot.py",
-      "sha256": "7979ffbab3cb8a723a9ceb26cc9fbc60770a65118dfb63505812a41a4372b030",
-      "bytes": 1855
+      "sha256": "7979ffbab3cb8a723a9ceb26cc9fbc60770a65118dfb63505812a41a4372b030"
     },
     {
       "path": "test_full_proposal.py",
-      "sha256": "1156c0768d0e132ca53d5dd2e9a0048181fcbdf52e3c8967f2644cb9b221e274",
-      "bytes": 32163
+      "sha256": "b21d95a51a238abe52cdabd05bdadde42f9a7850389ce04c7858659f2277c559"
     },
     {
       "path": "test_reliability.py",
-      "sha256": "46648e5ae526e85f9c00ef1f22a944ac1581866e8ed69fa29160d81e7b8e0f4e",
-      "bytes": 12648
+      "sha256": "46648e5ae526e85f9c00ef1f22a944ac1581866e8ed69fa29160d81e7b8e0f4e"
     },
     {
       "path": "test_sanity.py",
-      "sha256": "3a1981a1275e22112df2459237ebfc0f5f85348ee250c9292b71425f5ce1fa24",
-      "bytes": 7909
+      "sha256": "3a1981a1275e22112df2459237ebfc0f5f85348ee250c9292b71425f5ce1fa24"
     },
     {
       "path": "test_temporal_trainability.py",
-      "sha256": "ec2d4bbc608309afe457a2660e29cd36b9e8a1558ea4f50a6b8a7a1c05d977d0",
-      "bytes": 6076
+      "sha256": "ec2d4bbc608309afe457a2660e29cd36b9e8a1558ea4f50a6b8a7a1c05d977d0"
     },
     {
       "path": "test_training_smoke.py",
-      "sha256": "4af0a38824864df27915815af1631ff5fd743735a2b577449172d661a28eada1",
-      "bytes": 3542
+      "sha256": "4af0a38824864df27915815af1631ff5fd743735a2b577449172d661a28eada1"
     },
     {
       "path": "test_wipose_ablation.py",
-      "sha256": "35e54e65e2544a37f9b8cbeb6bc162bbc326d014f39b3e56a7d13acf6856b6d2",
-      "bytes": 11324
+      "sha256": "35e54e65e2544a37f9b8cbeb6bc162bbc326d014f39b3e56a7d13acf6856b6d2"
     },
     {
       "path": "test_wipose_paper.py",
-      "sha256": "17fb56912822e527a8f28f40d046a429c5c833f916f600e62e2c23e265ec32f7",
-      "bytes": 8294
+      "sha256": "17fb56912822e527a8f28f40d046a429c5c833f916f600e62e2c23e265ec32f7"
     },
     {
       "path": "test_wipose_smoke.py",
-      "sha256": "34efccf3989f25689e7647f51e9a1eec7f53b6b0b12793ddacc31d2eb86e3dc0",
-      "bytes": 3568
+      "sha256": "34efccf3989f25689e7647f51e9a1eec7f53b6b0b12793ddacc31d2eb86e3dc0"
     },
     {
       "path": "test_wipose_trial.py",
-      "sha256": "14695b6daaf8c0d3a8c55dc46e92c4312f5fb0776b863763bf8179147903f925",
-      "bytes": 9484
+      "sha256": "14695b6daaf8c0d3a8c55dc46e92c4312f5fb0776b863763bf8179147903f925"
     },
     {
       "path": "train_mmfi.py",
-      "sha256": "7d7579d040233649aefd8bda2a86d118879256c789fd73789f633c5769e1bd3d",
-      "bytes": 163
+      "sha256": "7d7579d040233649aefd8bda2a86d118879256c789fd73789f633c5769e1bd3d"
     },
     {
       "path": "train_wipose.py",
-      "sha256": "154b66ac14828883caca374d4e7a85f795acf1e7b47fc71dee0da3a5edcc6309",
-      "bytes": 282
+      "sha256": "154b66ac14828883caca374d4e7a85f795acf1e7b47fc71dee0da3a5edcc6309"
     },
     {
       "path": "training.py",
-      "sha256": "a11371194df751fc7f676dc4aec6ea43fc94eb85349383db0e847c19e60a1ce1",
-      "bytes": 28834
+      "sha256": "81ee9afa2f3c07a28551a9e96e8ecac53a58c6e0a087708e7b8269ad6ec557ea"
     },
     {
       "path": "training_cli.py",
-      "sha256": "2781b53d56fdd686ed1aa1c808bd530a33e123aeec51fe8b89051980dc5f7a91",
-      "bytes": 7830
+      "sha256": "2781b53d56fdd686ed1aa1c808bd530a33e123aeec51fe8b89051980dc5f7a91"
     },
     {
       "path": "utils/__init__.py",
-      "sha256": "b6a45ee6764b40ed8f8be139fa410e6baa7988394aa3d6cacbd8ecaa93b604e6",
-      "bytes": 256
+      "sha256": "b6a45ee6764b40ed8f8be139fa410e6baa7988394aa3d6cacbd8ecaa93b604e6"
     },
     {
       "path": "utils/data_loading.py",
-      "sha256": "c2cc7ee2a98a52032d361543a7664decfd3d2e77481c5e98a1a0f94a05e7ab82",
-      "bytes": 971
+      "sha256": "c2cc7ee2a98a52032d361543a7664decfd3d2e77481c5e98a1a0f94a05e7ab82"
     },
     {
       "path": "utils/eval.py",
-      "sha256": "f18610cacfaabe020b5bebef59d327c61eafc84f415c1b5c067ef0606097d1a4",
-      "bytes": 6025
+      "sha256": "f18610cacfaabe020b5bebef59d327c61eafc84f415c1b5c067ef0606097d1a4"
     },
     {
       "path": "utils/experiment_archive.py",
-      "sha256": "bd37e4f627e00268818f35179b3ebb0588aecc33851a0109c20d6946726f4e2c",
-      "bytes": 3116
+      "sha256": "bd37e4f627e00268818f35179b3ebb0588aecc33851a0109c20d6946726f4e2c"
     },
     {
       "path": "utils/losses.py",
-      "sha256": "26c63c188690ad47b2b129335825c8ff4c3c5f80f3102c3f8cb475c3e5aa8d9e",
-      "bytes": 7238
+      "sha256": "6072a376c88884d34e8228366d3f4e737b13777f40800a4321a4606e77387dc4"
     },
     {
       "path": "utils/metrics.py",
-      "sha256": "b52698c6d3a5cb4319419c8b5a0c04533e5623ce5b0f4ec8c7a5c82a4507cb3a",
-      "bytes": 5750
+      "sha256": "622dcaa15f7e474ef131889f0e54ac844c2f651d77a8e4813606bee149ca5229"
     },
     {
       "path": "utils/noise.py",
-      "sha256": "b7c25fe9b46b200175836b9f1e03731816a408bc954fc5a264a58438b13b2738",
-      "bytes": 1737
+      "sha256": "b7c25fe9b46b200175836b9f1e03731816a408bc954fc5a264a58438b13b2738"
     },
     {
       "path": "utils/runtime.py",
-      "sha256": "024ff040caec69b28c0a96402da6b075965980462679cdf596f0eeb86c5a8c9d",
-      "bytes": 3483
+      "sha256": "024ff040caec69b28c0a96402da6b075965980462679cdf596f0eeb86c5a8c9d"
     },
     {
       "path": "utils/trainability.py",
-      "sha256": "e097172c60cd26954482c911a5efbd6a2511b0fbc9a807eb5378ed30ba2a5c3c",
-      "bytes": 11858
+      "sha256": "cf2fab154292cf7baf6f3b0d591e448e53aba8c080da05bd8abe101cc897e507"
     },
     {
       "path": "validate_portable.py",
-      "sha256": "688cff98146e23d921241a04fd9c9c6a428be272cdd54c0602ad3e065020273a",
-      "bytes": 1586
+      "sha256": "688cff98146e23d921241a04fd9c9c6a428be272cdd54c0602ad3e065020273a"
     },
     {
       "path": "validation/CHANGELOG_FULL_V5.json",
-      "sha256": "acfeaae65e3e4f455fa690907a24fd295eb934cbff60444c5d73b86b6ccc124d",
-      "bytes": 1716
+      "sha256": "acfeaae65e3e4f455fa690907a24fd295eb934cbff60444c5d73b86b6ccc124d"
     },
     {
       "path": "validation/CHANGELOG_FULL_V6.json",
-      "sha256": "6a178587d285ce46c354e476fe264ba3d81e3641835947337eada2a9804b9da3",
-      "bytes": 1041
+      "sha256": "6a178587d285ce46c354e476fe264ba3d81e3641835947337eada2a9804b9da3"
     },
     {
       "path": "validation/VALIDATION_FULL_V5.json",
-      "sha256": "99e93ab3ecbe5d6f5e139c8d2b747963dd9114b2b0af7483f8164731f587c776",
-      "bytes": 3988
+      "sha256": "99e93ab3ecbe5d6f5e139c8d2b747963dd9114b2b0af7483f8164731f587c776"
     },
     {
       "path": "validation/VALIDATION_FULL_V6.json",
-      "sha256": "eebdccddf0ad8826289a98f9209fa8f78bc42ea91ad3f61a99dbc2f72705be3f",
-      "bytes": 4059
+      "sha256": "eebdccddf0ad8826289a98f9209fa8f78bc42ea91ad3f61a99dbc2f72705be3f"
     },
     {
       "path": "validation/validate_full_final_resume.py",
-      "sha256": "25ecae06e9ad3a494a741f4c4fc746350847566a49068b35f4b878e9a9f106fb",
-      "bytes": 1575
+      "sha256": "25ecae06e9ad3a494a741f4c4fc746350847566a49068b35f4b878e9a9f106fb"
     },
     {
       "path": "verify_package.py",
-      "sha256": "d18a953106dca170ecf9a5876a689f0a3dfa47fc15bb4c1cfde4df1783996060",
-      "bytes": 795
+      "sha256": "d18a953106dca170ecf9a5876a689f0a3dfa47fc15bb4c1cfde4df1783996060"
     },
     {
       "path": "wipose/__init__.py",
-      "sha256": "c350a74b11725b2f044667a84da021cf102ec467dec83698efa507acd6708088",
-      "bytes": 41
+      "sha256": "c350a74b11725b2f044667a84da021cf102ec467dec83698efa507acd6708088"
     },
     {
       "path": "wipose/ablation_config.py",
-      "sha256": "bee471b38dfb045e071e93e47d6f4ba931e0df97a82c27e8d4668f615fb7230b",
-      "bytes": 1911
+      "sha256": "bee471b38dfb045e071e93e47d6f4ba931e0df97a82c27e8d4668f615fb7230b"
     },
     {
       "path": "wipose/ablation_data.py",
-      "sha256": "70c23417cd4bfed5b3a3845fbaa626a546a6a1e2c628961ebe343bdb280b56d6",
-      "bytes": 5003
+      "sha256": "70c23417cd4bfed5b3a3845fbaa626a546a6a1e2c628961ebe343bdb280b56d6"
     },
     {
       "path": "wipose/paper_data.py",
-      "sha256": "68f97b29fa011330ebdd17da2ec1574ffac79fcfcd9283340fead20a707f3909",
-      "bytes": 6080
+      "sha256": "68f97b29fa011330ebdd17da2ec1574ffac79fcfcd9283340fead20a707f3909"
     },
     {
       "path": "wipose/wipose_dataset.py",
-      "sha256": "67b94d929ac0513ffe91902cc5a0b221f2b65e4c038bbf96df012a707290f8c3",
-      "bytes": 4521
+      "sha256": "67b94d929ac0513ffe91902cc5a0b221f2b65e4c038bbf96df012a707290f8c3"
     }
   ]
 }

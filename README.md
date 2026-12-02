@@ -1,103 +1,90 @@
-# ST-DSKPose Full v7
+# ST-DSKPose Full v8 — Đối chứng Công bằng trên Sân nhà Chính thức (WiPose Official 80/20 & MM-Fi 3D)
 
-Phiên bản **Full v7** kế thừa trực tiếp bằng chứng thực nghiệm của Full v6 (`776cfc2`, nơi sửa decoder bằng `LeakyReLU(0.1)` + loss `SmoothL1` có trọng số confidence đã xóa hoàn toàn lỗi chết ReLU và giúp vượt HPE-Li gốc trên cả 2 seed WiPose), đồng thời giải quyết 4 nút thắt kỹ thuật còn lại để sẵn sàng đánh giá công bằng trên **cả WiPose 2D và MM-Fi 3D**.
-
-## 1. Nguyên tắc công bằng tuyệt đối
-
-Mọi yếu tố thuộc **training recipe** (`AdamW lr=1e-3, wd=1e-4`, `warmup_cosine` 5 epoch + cosine về `1e-5`, `60 epochs`, `batch_size=8` cửa sổ = `64 frames/update`, `grad_clip=1.0`, split, seeds, primary MSE không trọng số, và metric `PoseMetrics`) được áp dụng **đồng nhất 100%** cho **cả `original` (HPE-Li gốc giữ nguyên 100% kiến trúc) lẫn các biến thể `v7`**.
-
-- Chế độ `--recipe v7` (mặc định) tiệm cận điều kiện hội tụ của file thực chạy tác giả (`att_wipose.py` dùng `AdamW + decay + 60 ep + bs=64`), tránh tình trạng `SGD lr=0.001` constant chưa hội tụ ở epoch 50.
-- Chế độ `--recipe v6_sgd` vẫn được giữ nguyên để tái lập đối chứng SGD theo thông số trên giấy của bài báo.
-
-## 2. Bốn nâng cấp cốt lõi của `ST-DSKPose v7` (chỉ áp dụng cho mô hình cải tiến)
-
-1. **Sửa bố trí trục tần số–kênh DSK (`dsk_layout='corrected'`):** Khôi phục đúng cơ chế attention tần số–kênh trong `SKConv` (đã có bằng chứng giảm `-2,81 px` chỉ sau 10 epoch ở v4). Báo cáo công khai cả `active_params` (chỉ tính các tầng chạy trong `forward()`) lẫn `registered_params`.
-2. **Mở rộng & ổn định hóa bộ giải mã (`WideStabilizedDecoder` trong `model/wide_decoder.py`):**
-   - Thay cổ chai `32 → 64 → J×D` (và `BatchNorm1d`) bằng `in_dim → 128 → LayerNorm → LeakyReLU(0.1) → Dropout(0.1) → 128 → LayerNorm → LeakyReLU(0.1) → J×D` (**bỏ Dropout ngay trước `fc3`**, **bỏ `BatchNorm1d` trong decoder**).
-   - Xóa hoàn toàn nút thắt hạng ma trận khi sang **MM-Fi 3D** (`51` đầu ra > `32` chiều ẩn cũ) và loại bỏ dao động thống kê BatchNorm giữa train/eval.
-   - Không sửa file gốc `model/utils/regression.py`.
-3. **Nâng cấp mô hình hóa thời gian theo trục tư thế (`pose_multiscale_v7`):**
-   - **`PoseMultiScaleTCNv7`**: thay `BatchNorm1d` bằng `GroupNorm`, dùng `dilations=(1, 2)` khớp cửa sổ `W=8` (loại nhánh `d=4` dư padding), khởi tạo zero-init residual.
-   - **`PoseEmbeddingRefiner`** (`~34K` tham số, zero-init residual): đặt trực tiếp trên chuỗi pose embedding `[B, 128, W]` ngay trước `fc3` để tinh chỉnh quỹ đạo từng khung hình trước khi chiếu ra tọa độ khớp.
-   - Tổng **`active_params`** chỉ tăng `+0,357M` (`3,315M → 3,672M`) trên WiPose và đạt **`1,817M`** trên MM-Fi 3D.
-4. **Cân bằng `KinematicPoseLoss` v7 (`0.02 / 0.04 / 0.005 / 0.02`, warm-up `5` epoch):**
-   - Giữ **Primary MSE không trọng số** trên toàn bộ khớp giống `original`.
-   - Các thành phần phụ dùng `SmoothL1(beta=0.05)` + trọng số confidence kẹp `[0, 1]` trên WiPose (tự động tắt trên MM-Fi 3D XYZ): xương `L_bone (0.02)`, vận tốc `L_smooth (0.04)`, đối xứng `L_sym (0.005)`, và **tọa độ tương đối quanh khớp tâm thân `L_rel (0.02)`** (`Neck` trên WiPose / `Pelvis` trên MM-Fi).
-   - Đo thực tế trên dự đoán WiPose hội tụ (epoch 49): tỉ lệ norm gradient `||∇aux|| / ||∇MSE|| = 0,229×`, `cos(∇aux, ∇MSE) = +0,329`, `cos(∇total, ∇MSE) = 0,9806` (tỉ trọng loss phụ `~11,2%`, tránh hoàn toàn lỗi quá nặng của v5).
-
-> **Lưu ý khoa học:** Mọi cải tiến trên mới qua kiểm thử đơn vị, đối chiếu parity `original`, preflight gradient và pilot GPU ngắn; **chưa có kết quả huấn luyện đầy đủ 60 epoch × 3 seed để khẳng định độ chính xác cuối cùng**.
+Phiên bản **Full v8** (`experiment/official-benchmark-v8`) kế thừa toàn bộ nền tảng kiểm chứng của Full v7 (`38480e1`, đã thắng HPE-Li gốc `-10,73 px / -24,56%` MPJPE trên WiPose Recording-Group Split đủ 3 seed), đồng thời xây dựng **hệ thống đối chứng công bằng tuyệt đối trên đúng sân nhà chính thức của bài báo gốc** (`Train/` 80% – `Test/` 20%, đo trên **100,00% từng frame `Test/` = `33.753` frame** lẫn tập con `test_split50` `16.877` frame của `att_wipose.py`) cùng **5 nâng cấp kiến trúc & hàm loss trọng tâm** dựa trực tiếp trên mổ xẻ sai số của v7.
 
 ---
 
-## 3. Bảng các biến thể đối chứng (Ablation v7)
+## 1. Thiết lập đối chứng công bằng tuyệt đối trên sân nhà tác giả (`--wipose-split official`)
 
-| Biến thể | DSK | Decoder | TCN + Refiner | Loss phụ | Mục đích |
+Toàn bộ `official_v8` chạy trên **đúng 100% thư mục `Train/` (`1.152` đoạn quay, `132.847` frame)** và chấm điểm trên **ĐÚNG CÙNG 100,00% từng frame của `Test/` (`288` đoạn quay, `33.753` frame — 0 frame bị bỏ)** lẫn **đúng tập `test_split50` (`16.877` frame, `random_state=41`)** của `att_wipose.py`:
+
+| Biến thể (`official_v8`) | Kiến trúc | Batch & Lịch LR | Hàm Loss | Cách chọn epoch | Mục đích |
 |---|---|---|---|---|---|
-| `original` | `legacy` | `32` `ReLU+BN` gốc | Không | Tắt (MSE thuần) | **HPE-Li nguyên gốc** — đối chứng chính (cùng AdamW/Cosine) |
-| `v7_dsk_dec` | `corrected` | `WideStabilized (128)` | Không | Tắt (MSE thuần) | Cô lập đóng góp của sửa DSK + Decoder rộng |
-| `v7_tcn` | `corrected` | `WideStabilized (128)` | Có (`v7`) | Tắt (MSE thuần) | Cô lập đóng góp của Pose-TCN + Embedding Refiner |
-| `v7_kinematic` | `corrected` | `WideStabilized (128)` | Không | `v7 SmoothL1+conf+L_rel` | Cô lập đóng góp của Kinematic Loss v7 |
-| **`v7_full`** (`full`) | **`corrected`** | **`WideStabilized (128)`** | **Có (`v7`)** | **`v7 SmoothL1+conf+L_rel`** | **Mô hình ST-DSKPose Full v7 đầy đủ** |
+| **`original_paper_exact`** | `HPEWiPoseModel` nguyên bản (`0.0` parity) | `64` frame rời trộn ngẫu nhiên, `AdamW(1e-3, wd=0.01)` + `LambdaLR(20+30)` nguyên văn | `MSE(conf * pred, conf * gt) / 32` | `max PCK@20` trên `val_split50` *(nguyên văn `att_wipose.py`)* | Tái lập **100% nguyên bản `att_wipose.py`** trên 100% `Test/` & `test_split50` |
+| **`original_fair_64`** | `HPEWiPoseModel` nguyên bản (`0.0` parity) | `64` frame rời trộn ngẫu nhiên *(giữ lợi thế BatchNorm)*, `AdamW(1e-3, wd=1e-4)` + `warmup_cosine` | `MSE(pred, gt)` không trọng số | Epoch `60` cố định *(không chạm `Test/`)* | **Bản gốc phong độ mạnh nhất** (đã sửa bug LR âm ở ep 51–59) |
+| **`v8_mse`** | **ST-DSKPose v8 đầy đủ** (`3,975M` active) | `8` cửa sổ `W=8` (`64` frame, `RandomOffset`: `2.065 <= 2.076` bước/ep), `AdamW` + `warmup_cosine` | `MSE(pred, gt)` không trọng số | Epoch `60` cố định *(không chạm `Test/`)* | Cô lập **đóng góp thuần của kiến trúc v8** |
+| **`v8_full`** | **ST-DSKPose v8 đầy đủ** (`3,975M` active) | `8` cửa sổ `W=8` (`64` frame, `RandomOffset`: `2.065 <= 2.076` bước/ep), `AdamW` + `warmup_cosine` | **`Charbonnier-MPJPE (floor=0.30)` + `Charbonnier KinematicLoss v8`** | Epoch `60` cố định *(không chạm `Test/`)* | **Mô hình ST-DSKPose v8 tối ưu toàn diện** (kiến trúc + loss đề xuất) |
 
-Preset tiện lợi cho `--variants`:
-- `compare_v7`: `original v7_full` (đối chứng trực tiếp nhanh nhất)
-- `ablation_v7`: `original v7_dsk_dec v7_tcn v7_kinematic v7_full` (bảng ablation đầy đủ 5 dòng)
-- Giữ tương thích ngược: `ablation_v6`, `compare_v6`, `full_v6`, `full_v5`, `decoder_fix`, `loss_fix`.
+> **4 tệp gốc của HPE-Li giữ nguyên byte 100% (không chỉnh sửa):** `model/HPE_Wipose.py`, `model/HPE_no_denoiser.py`, `model/utils/SKNet.py`, `model/utils/regression.py`.
 
 ---
 
-## 4. Lệnh tải và chạy trên máy bên Đài (Windows + RTX 3060)
+## 2. Năm nâng cấp trọng tâm của `ST-DSKPose v8` (dựa trên mổ xẻ lỗi `v7_full`)
 
-### 4.1. Clone nhánh v7 vào thư mục mới trên ổ E (giữ nguyên thư mục v5, v6)
+1. **Corrected Residual DSKNet (`sk_residual=True`):** Kích hoạt lại nhánh tắt `unit.shortcut(x)` vốn đã có sẵn trong `SKUnit` (không sửa `model/utils/SKNet.py`, tăng `+0` tham số đăng ký / `+42K` active) kết hợp `dsk_layout='corrected'`.
+2. **TCN bảo toàn trục tần số sóng mang con (`PoseSubcarrierTCNv8`):** Chạy `Conv2d` theo trục thời gian `W` trực tiếp trên tensor `[B, C, F, W]` (`F=7` WiPose / `F=28` MM-Fi) thay vì nén trung bình toàn trục tần số như v7; dùng **`padding_mode='replicate'`** xóa hiệu ứng biên zero-padding (`+2,4 px` ở `t=0`) và hỗ trợ mọi độ dài đoạn `W >= 1`.
+3. **Bộ giải mã mở rộng có Chú ý thời gian & Đồ thị khớp giải phẫu (`WideStabilizedDecoder v8`, `H=160`):**
+   - `Pre-LN TemporalSelfAttentionBlock` (4 heads, learned relative position bias, zero-init residual) kết nối toàn bộ 8 khung trong cửa sổ để giảm sai số tư thế toàn cục (`standup`, `jump`, `walk`, `run`).
+   - `PoseEmbeddingRefiner` (`padding_mode='replicate'`, zero-init residual).
+   - `SkeletonCouplingHead`: tầng GCN giải phẫu siêu nhẹ (`~75K` tham số, ma trận kề chuẩn hóa `18×18` WiPose / `17×17` MM-Fi + residual adjacency học được, zero-init) giúp truyền thông tin từ vai/khuỷu tay/hông xuống cổ tay và mắt cá.
+   - Tổng **`active_params`** gọn nhẹ: **`3,975M`** trên WiPose (vẫn dưới `4,0M`) và **`2,222M`** trên MM-Fi 3D.
+4. **Hàm Loss trực tiếp `Charbonnier-MPJPE` + `Floor-Clamped Confidence` + `Charbonnier KinematicLoss`:**
+   - Trong `v7`, 1 mình khớp nhiễu `L.Ear` (`conf=0,143`) chiếm tới **36,7% tổng MSE** (`19,6%` gradient), còn `R.Wrist` chỉ nhận `4,4%` gradient.
+   - `Charbonnier-MPJPE` ($\varepsilon = 10^{-3}$) tối ưu trực tiếp khoảng cách Euclid từng khớp (khớp 1-1 với MPJPE và giữ gradient sắc nét ở vùng `5–20 px` cho `PCK@5/10/20`), kết hợp trọng số tin cậy có sàn bảo vệ $\text{clamp}(c_j, 0.30, 1.0)$ trên WiPose (và `1.0` không trọng số trên MM-Fi 3D) → hạ chia sẻ gradient `L.Ear` xuống `3,2%`, nâng `R.Wrist` lên `6,7%` mà vẫn học sạch đủ 18 khớp.
+   - Toàn bộ 4 thành phần phụ (`L_bone=0.04`, `L_smooth=0.08`, `L_sym=0.015`, `L_rel=0.12`, warm-up `5` ep) đều là khoảng cách Euclid bậc 1 (**bất biến tỉ lệ** giữa WiPose 2D và MM-Fi 3D: `||∇aux||/||∇pri|| ≈ 0,28×`, `cos(∇tot, ∇pri) ≈ 0,974`).
+5. **Lấy mẫu cửa sổ dịch pha ngẫu nhiên theo epoch (`RandomOffsetSequenceWindows`) & Đánh giá phủ 100,00% frame (`evaluate_full_coverage`):**
+   - Mỗi epoch chọn độ lệch cửa sổ ngẫu nhiên có seed cho từng đoạn quay (`~2.065` bước/ep ≤ `2.076` bước/ep của `att_wipose.py`), đảm bảo mọi frame đi qua đủ mọi vị trí `t=0..7`.
+   - Đánh giá dùng cửa sổ trượt gối nhau (`stride = W // 2`) hoàn toàn trong nội bộ từng đoạn test + suy luận trực tiếp các đoạn ngắn `L < W` → phủ **100,00% (`33.753 / 33.753` frame)**, đồng thời tính **vận tốc/gia tốc nội đoạn** công bằng cho cả bản gốc lẫn v8 và báo cáo đủ **`PCK@5, PCK@10, PCK@20, PCK@50`**.
+
+> **Lưu ý khoa học:** Mọi kết quả 60 epoch của v8 chưa chạy trên RTX 3060; hiện mới hoàn tất kiểm thử đơn vị (47/47 PyTorch 2.7 + 38/38 PyTorch 2.13), `test_sanity`, parity `0.0`, preflight GPU và pilot 2 epoch trên dữ liệu Wi-Pose thật.
+
+---
+
+## 3. Lệnh tải và chạy trên máy bên Đài (Windows CMD + RTX 3060)
+
+### 3.1. Clone nhánh v8 vào thư mục mới trên ổ E (giữ nguyên toàn bộ v5, v6, v7)
 
 ```cmd
-git clone --branch experiment/full-pose-proposal-v7 --single-branch https://github.com/Lamchu1110/WiFi-based.git "E:\WiFi-based-full-v7"
-cd /d "E:\WiFi-based-full-v7"
+git clone --branch experiment/official-benchmark-v8 --single-branch https://github.com/Lamchu1110/WiFi-based.git "E:\WiFi-based-full-v8"
+cd /d "E:\WiFi-based-full-v8"
 python verify_package.py
 ```
 
-### 4.2. WiPose 2D — Recording-Group Split (không rò rỉ dữ liệu, cùng split v5/v6)
+### 3.2. Preflight & Pilot nhanh (xác nhận GPU + 100% pipeline trước khi train dài)
 
 ```cmd
-REM 1) Preflight & Pilot nhanh (kiểm tra GPU, active_params, gradient balance)
-python run_full_proposal.py --dataset wipose --dataset-root "E:\Wi-Pose" --mode preflight --variants ablation_v7 --cache off
-python run_full_proposal.py --dataset wipose --dataset-root "E:\Wi-Pose" --mode pilot --variants compare_v7
-
-REM 2) Đối chứng công bằng Original vs Full v7 (stage develop, 60 epoch, 3 seed 0 1 2)
-python run_full_proposal.py --dataset wipose --dataset-root "E:\Wi-Pose" --mode train --stage develop --variants compare_v7 --epochs 60 --seeds 0 1 2
-
-REM 3) (Tùy chọn) Bảng Ablation tách thành phần v7 (chạy thêm 3 biến thể trung gian)
-python run_full_proposal.py --dataset wipose --dataset-root "E:\Wi-Pose" --mode train --stage develop --variants v7_dsk_dec v7_tcn v7_kinematic --epochs 60 --seeds 0 1 2
-
-REM 4) Đánh giá tập TEST giữ nguyên (CHỈ chạy sau khi chốt cấu hình trên validation)
-python run_full_proposal.py --dataset wipose --dataset-root "E:\Wi-Pose" --mode train --stage final --variants compare_v7 --epochs 60 --seeds 0 1 2
+python run_full_proposal.py --recipe v8 --wipose-split official --dataset wipose --dataset-root "E:\Wi-Pose" --mode preflight --stage final --variants official_v8 --cache off
+python run_full_proposal.py --recipe v8 --wipose-split official --dataset wipose --dataset-root "E:\Wi-Pose" --mode pilot --stage develop --variants official_v8
 ```
 
-### 4.3. MM-Fi 3D XYZ (và trích 2D XY đối chiếu trực tiếp bài báo gốc ECCV 2024)
+### 3.3. Chạy đối chứng 4 mốc trên đúng sân nhà chính thức WiPose (`Train/` 80% → `100% Test/` 20%)
 
-Hỗ trợ chọn thẳng split qua `--mmfi-split` (`random_split` = P3-S1; `cross_subject_split` = P3-S2) mà không cần sửa `config.yaml`:
-
+- **Bước 1 (Khuyên chạy trước — 1 seed `0`, ~3,3 giờ để kiểm chứng nhanh kết quả 4 mốc):**
 ```cmd
-REM 1) Preflight & Pilot trên MM-Fi (kiểm tra trước đơn vị nhãn m hay mm!)
-python run_full_proposal.py --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mmfi-split random_split --mode preflight --variants compare_v7 --cache off
-python run_full_proposal.py --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mmfi-split random_split --mode pilot --variants compare_v7
-
-REM 2) P3-S1 (Random Split) — 60 epoch, 3 seed (develop rồi final test)
-python run_full_proposal.py --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mmfi-split random_split --mode train --stage develop --variants compare_v7 --epochs 60 --seeds 0 1 2
-python run_full_proposal.py --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mmfi-split random_split --mode train --stage final --variants compare_v7 --epochs 60 --seeds 0 1 2
-
-REM 3) P3-S2 (Cross-Subject Split) — 60 epoch, 3 seed
-python run_full_proposal.py --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mmfi-split cross_subject_split --mode train --stage final --variants compare_v7 --epochs 60 --seeds 0 1 2
+python run_full_proposal.py --recipe v8 --wipose-split official --dataset wipose --dataset-root "E:\Wi-Pose" --mode train --stage final --variants official_v8 --epochs 60 --seeds 0
 ```
 
-### 4.4. Tiếp tục khi bị gián đoạn (Resume)
+- **Bước 2 (Sau khi kiểm tra seed 0 vượt thuyết phục — bổ sung đủ seed `1 2` để chốt 3 seed cho báo cáo, ~6,6 giờ):**
+```cmd
+python run_full_proposal.py --recipe v8 --wipose-split official --dataset wipose --dataset-root "E:\Wi-Pose" --mode train --stage final --variants official_v8 --epochs 60 --seeds 1 2
+```
+
+### 3.4. Chạy MM-Fi 3D XYZ (đối chiếu trực tiếp bảng bài báo gốc `P3-S1` & `P3-S2`)
 
 ```cmd
-python run_full_proposal.py --resume-suite "E:\WiFi-based-full-v7\runs_full_proposal_v7\TEN_THU_MUC_SUITE"
+python run_full_proposal.py --recipe v8 --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mmfi-split random_split --mode preflight --stage final --variants compare_v8 --cache off
+python run_full_proposal.py --recipe v8 --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mmfi-split random_split --mode train --stage final --variants compare_v8 --epochs 60 --seeds 0 1 2
+python run_full_proposal.py --recipe v8 --dataset mmfi --dataset-root "E:\MMFi" --mmfi-label-unit m --mmfi-split cross_subject_split --mode train --stage final --variants compare_v8 --epochs 60 --seeds 0 1 2
+```
+
+### 3.5. Tiếp tục khi bị gián đoạn (Resume)
+
+```cmd
+python run_full_proposal.py --resume-suite "E:\WiFi-based-full-v8\runs_full_proposal_v8\TEN_THU_MUC_SUITE"
 ```
 
 ---
 
-## 5. Tài liệu các phiên bản trước
+## 4. Tài liệu các phiên bản trước
 
-- [docs/README_V6.md](docs/README_V6.md) · [docs/README_V5.md](docs/README_V5.md) · [docs/README_V4.md](docs/README_V4.md) · [docs/README_V2.md](docs/README_V2.md)
+- [docs/README_V7.md](docs/README_V7.md) · [docs/README_V6.md](docs/README_V6.md) · [docs/README_V5.md](docs/README_V5.md) · [docs/README_V4.md](docs/README_V4.md) · [docs/README_V2.md](docs/README_V2.md)
