@@ -109,9 +109,24 @@ def seed_all(seed,deterministic=False):
     torch.use_deterministic_algorithms(deterministic)
 
 
+def apply_csi_augmentation(x, mode='off'):
+    """Optional physically mild CSI augmentation applied identically across windows."""
+    if mode == 'off':
+        return x
+    if mode != 'mild':
+        raise ValueError(f'Unsupported csi_aug mode: {mode}')
+    # Per-window amplitude gain jitter U(0.95, 1.05) + mild additive Gaussian noise (sigma=0.02).
+    gain_shape = (x.shape[0],) + (1,) * (x.ndim - 1)
+    gain = 0.95 + 0.10 * torch.rand(gain_shape, device=x.device, dtype=x.dtype)
+    noise = 0.02 * torch.randn_like(x)
+    return x * gain + noise
+
+
 def fit(args,name,scenario,bundle,out):
     optimizer_name = getattr(args,'optimizer','sgd')
     schedule_name = getattr(args,'schedule','v2')
+    lr_warmup_epochs = int(getattr(args,'lr_warmup_epochs',0))
+    csi_aug = getattr(args,'csi_aug','off')
     keep_last = getattr(args,'keep_last_batch',False)
     selection_policy = getattr(args,'selection_policy','validation')
     objective_mode = getattr(args,'objective_mode',None)
@@ -119,14 +134,18 @@ def fit(args,name,scenario,bundle,out):
     evaluate_test = getattr(args,'evaluate_test',True)
     parameter_check_every = getattr(args,'parameter_check_every',1)
     trainability_every = getattr(args,'trainability_every',0)
-    if trainability_every < 0:
-        raise ValueError('trainability_every must be nonnegative')
+    if trainability_every < 0 or lr_warmup_epochs < 0:
+        raise ValueError('trainability_every and lr_warmup_epochs must be nonnegative')
+    if csi_aug not in ('off', 'mild'):
+        raise ValueError(f'Unsupported csi_aug mode: {csi_aug}')
     model_options = {key:getattr(args,key,default) for key,default in (
         ('dsk_layout','legacy'),('pooling_mode','auto'),('temporal_block','legacy'),
-        ('decoder_activation','relu'),('decoder_negative_slope',0.1))}
+        ('decoder_activation','relu'),('decoder_negative_slope',0.1),
+        ('decoder_type','legacy'),('decoder_hidden_dim',128),('decoder_dropout',0.1))}
     aux_loss_type = getattr(args,'aux_loss_type','l1_mse')
     aux_beta = getattr(args,'aux_beta',0.05)
     aux_confidence_weighting = bool(getattr(args,'aux_confidence_weighting',False))
+    lambda_rel = float(getattr(args,'lambda_rel',0.0))
     track_decoder_health = bool(getattr(args,'track_decoder_health',False))
     if parameter_check_every < 1:
         raise ValueError('parameter_check_every must be positive')
@@ -170,11 +189,11 @@ def fit(args,name,scenario,bundle,out):
         'seed':args.seed,'epochs':args.epochs,'lr':args.lr,'momentum':args.momentum,
         'weight_decay':args.weight_decay,'temporal_axis':temporal_axis,'legacy_objective':args.legacy_objective,
         'warmup_epochs':args.warmup_epochs,'lambda_bone':args.lambda_bone,'lambda_smooth':args.lambda_smooth,
-        'lambda_sym':args.lambda_sym,'symmetry_mode':args.symmetry_mode,'grad_clip':args.grad_clip,
+        'lambda_sym':args.lambda_sym,'lambda_rel':lambda_rel,'symmetry_mode':args.symmetry_mode,'grad_clip':args.grad_clip,
         'aux_loss_type':aux_loss_type,'aux_beta':aux_beta,'aux_confidence_weighting':aux_confidence_weighting,
-        'track_decoder_health':track_decoder_health,
+        'track_decoder_health':track_decoder_health,'csi_aug':csi_aug,
         'amp':args.amp,'amp_dtype':args.amp_dtype,'deterministic':args.deterministic,'selection':args.select_metric,'selection_mode':args.select_mode,
-        'optimizer':optimizer_name,'schedule':schedule_name,'keep_last_batch':keep_last,
+        'optimizer':optimizer_name,'schedule':schedule_name,'lr_warmup_epochs':lr_warmup_epochs,'keep_last_batch':keep_last,
         'coordinate_unit':bundle.coordinate_unit,
         'selection_policy':selection_policy,'objective_mode':objective_mode,'metric_visibility':metric_visibility,
         **model_options,'evaluate_test':evaluate_test,'parameter_check_every':parameter_check_every,
@@ -208,12 +227,16 @@ def fit(args,name,scenario,bundle,out):
         return 'preflight_pass'
     seed_all(args.seed,args.deterministic)
     model = STHPE(name,use_tcn=use_tcn,direct_3d=direct_3d,temporal_axis=temporal_axis,**model_options).to(device)
+    refiner = getattr(model.backbone.regression, 'temporal_refiner', None)
+    extra_temporal = {'refiner': refiner} if refiner is not None else None
     monitor = TemporalMonitor(model.tcn,out/'trainability.jsonl',trainability_every,
-                              decoder=model.backbone.regression if track_decoder_health else None)
+                              decoder=model.backbone.regression if track_decoder_health else None,
+                              extra_modules=extra_temporal)
     criterion = KinematicPoseLoss(name,args.lambda_bone,args.lambda_smooth,args.lambda_sym,
                                   args.warmup_epochs,args.symmetry_mode,
                                   aux_loss_type=aux_loss_type,aux_beta=aux_beta,
-                                  aux_confidence_weighting=aux_confidence_weighting).to(device)
+                                  aux_confidence_weighting=aux_confidence_weighting,
+                                  lambda_rel=lambda_rel).to(device)
     if optimizer_name == 'adamw':
         optimizer = torch.optim.AdamW(model.parameters(),lr=args.lr,weight_decay=args.weight_decay)
     elif optimizer_name == 'sgd':
@@ -231,6 +254,14 @@ def fit(args,name,scenario,bundle,out):
         lr_scale = lambda epoch: 1.0 if epoch < plateau else max(0.01,1-(epoch-plateau+1)*0.99/max(1,args.epochs-plateau))
     elif schedule_name == 'cosine':
         lr_scale = lambda epoch: 0.01 + 0.99 * (1+math.cos(math.pi*min(epoch,args.epochs)/args.epochs))/2
+    elif schedule_name == 'warmup_cosine':
+        eff_warmup = min(lr_warmup_epochs, args.epochs)
+        decay_epochs = max(1, args.epochs - eff_warmup)
+        def lr_scale(epoch, _w=eff_warmup, _d=decay_epochs):
+            if _w > 0 and epoch < _w:
+                return float(epoch + 1) / float(_w)
+            progress = min(max(0, epoch - _w + 1), _d) / float(_d)
+            return 0.01 + 0.99 * (1.0 + math.cos(math.pi * progress)) / 2.0
     else:
         raise ValueError(f'Unsupported schedule: {schedule_name}')
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer,lr_scale)
@@ -306,6 +337,8 @@ def fit(args,name,scenario,bundle,out):
                 x,gt = batch['input_wifi-csi'].float().to(device,non_blocking=True),batch['output'].float().to(device,non_blocking=True)
                 if not torch.isfinite(x).all() or not torch.isfinite(gt).all():
                     raise ValueError('Nonfinite training sample')
+                if csi_aug != 'off':
+                    x = apply_csi_augmentation(x, csi_aug)
                 optimizer.zero_grad(set_to_none=True)
                 monitor.begin(cursor['global_step']+1,epoch+1,cursor['next_batch']+1==batch_count)
                 with torch.autocast(device_type=device.type,enabled=args.amp,dtype=amp_dtype):
@@ -318,12 +351,16 @@ def fit(args,name,scenario,bundle,out):
                     loss = pose_objective(prediction,gt,bundle.target_format,args.legacy_objective,objective_mode)
                     zero = loss.detach()*0
                     parts = {'L_mse':loss,'L_bone':zero,'L_smooth':zero,'L_sym':zero}
+                    if lambda_rel > 0.0:
+                        parts['L_rel'] = zero
                 if getattr(args,'full_proposal_version',None):
                     scale = min(epoch/args.warmup_epochs,1.) if args.warmup_epochs else 1.
                     scale = scale if use_kinematic else 0.
                     parts['aux_scale'] = loss.detach().new_tensor(scale)
-                    for key,weight in zip(('L_bone','L_smooth','L_sym'),
-                                          (args.lambda_bone,args.lambda_smooth,args.lambda_sym)):
+                    aux_pairs = [('L_bone',args.lambda_bone),('L_smooth',args.lambda_smooth),('L_sym',args.lambda_sym)]
+                    if 'L_rel' in parts:
+                        aux_pairs.append(('L_rel',lambda_rel))
+                    for key,weight in aux_pairs:
                         parts['weighted_'+key] = scale*weight*parts[key]
                 if not torch.isfinite(loss):
                     raise ValueError('Nonfinite training loss')

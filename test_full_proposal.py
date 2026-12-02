@@ -16,11 +16,12 @@ from dataset_lib.proposal_data import SequenceWindows, WiPoseSequenceFrames, pro
 from model import STHPE
 from model.HPE_Wipose import HPEWiPoseModel
 from model.HPE_no_denoiser import OriginalHPE
-from model.tcn_block import MultiScaleDilatedTCN
-from run_full_proposal import make_parser, settings, preflight_model, main
-from training import fit, seed_all
+from model.tcn_block import MultiScaleDilatedTCN, PoseMultiScaleTCNv7, PoseEmbeddingRefiner
+from model.wide_decoder import WideStabilizedDecoder
+from run_full_proposal import make_parser, settings, preflight_model, main, apply_recipe
+from training import fit, seed_all, apply_csi_augmentation
 from utils.losses import KinematicPoseLoss
-from utils.trainability import DecoderHealthTracker
+from utils.trainability import DecoderHealthTracker, count_active_parameters
 
 ARTIFACTS = Path(__file__).resolve().parent/'validation'/('full_test_artifacts_'+datetime.now(timezone(timedelta(hours=7))).strftime('%Y%m%d_%H%M%S_%f'))
 
@@ -192,6 +193,93 @@ class ArchitectureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             KinematicPoseLoss('wipose',aux_loss_type='smooth_l1',aux_beta=0.0)
 
+    def test_v7_wide_decoder_and_temporal_refiner_identity_and_grads(self):
+        for dataset, shape, joints, xyz in [('wipose', (9, 30, 5), 18, False), ('mmfi', (3, 114, 10), 17, True)]:
+            seed_all(13)
+            control = STHPE(dataset, False, xyz, 'pose', dsk_layout='corrected', pooling_mode='standard',
+                            decoder_type='wide_ln', decoder_hidden_dim=128).eval()
+            seed_all(13)
+            model = STHPE(dataset, True, xyz, 'pose', dsk_layout='corrected', pooling_mode='standard',
+                          temporal_block='pose_multiscale_v7', decoder_type='wide_ln', decoder_hidden_dim=128).eval()
+            self.assertIsInstance(model.backbone.regression, WideStabilizedDecoder)
+            self.assertIsInstance(model.tcn, PoseMultiScaleTCNv7)
+            self.assertIsInstance(model.backbone.regression.temporal_refiner, PoseEmbeddingRefiner)
+            # Ensure no BatchNorm1d remains inside the v7 decoder.
+            self.assertFalse(any(isinstance(m, torch.nn.BatchNorm1d) for m in model.backbone.regression.modules()))
+            x = torch.randn(2, 8, *shape)
+            with torch.no_grad():
+                torch.testing.assert_close(control(x)[0], model(x)[0], rtol=0, atol=0)
+            # DecoderHealthTracker must count strictly B*W frames (no FC2 double counting).
+            with DecoderHealthTracker(model.backbone.regression) as tr:
+                with torch.no_grad():
+                    _ = model(x)[0]
+            self.assertEqual(tr.total_frames, 16)
+            self.assertEqual(tr.summary()['decoder_fc1_post_all_zero_pct'], 0.0)
+            # Active parameter accounting must distinguish active vs dead backbone params.
+            counts = count_active_parameters(model, x)
+            self.assertGreater(counts['active_params'], 0)
+            self.assertLessEqual(counts['active_params'], counts['registered_params'])
+            if dataset == 'wipose':
+                self.assertGreater(counts['unused_params'], 2_000_000)
+            # Verify 2-step AdamW updates both Feature-TCN and PoseEmbeddingRefiner cleanly.
+            target = torch.rand(2, 8, joints, 3 if xyz else 2)
+            lossfn = KinematicPoseLoss(dataset, 0.02, 0.04, 0.005, warmup_epochs=1,
+                                       aux_loss_type='smooth_l1', aux_beta=0.05, lambda_rel=0.05)
+            opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
+            model.train()
+            for step in range(2):
+                opt.zero_grad(set_to_none=True)
+                pred = model(x)[0]
+                self.assertEqual(pred.shape, target.shape)
+                loss, parts = lossfn(pred, target, epoch=1, return_components=True)
+                self.assertEqual(set(parts), {'L_mse', 'L_bone', 'L_smooth', 'L_sym', 'L_rel'})
+                loss.backward()
+                self.assertGreater(float(model.tcn.fusion[-1].weight.grad.norm()), 0)
+                self.assertGreater(float(model.backbone.regression.temporal_refiner.fusion[-1].weight.grad.norm()), 0)
+                tcn_branch_grad = sum(float(p.grad.abs().sum()) for p in model.tcn.branches.parameters())
+                ref_branch_grad = sum(float(p.grad.abs().sum()) for p in model.backbone.regression.temporal_refiner.branches.parameters())
+                if step == 0:
+                    self.assertEqual(tcn_branch_grad, 0)
+                    self.assertEqual(ref_branch_grad, 0)
+                else:
+                    self.assertGreater(tcn_branch_grad, 0)
+                    self.assertGreater(ref_branch_grad, 0)
+                opt.step()
+
+    def test_v7_root_relative_loss_and_confidence_weighting(self):
+        torch.manual_seed(23)
+        y = torch.rand(2, 8, 18, 2) * 0.4 + 0.1
+        fn = KinematicPoseLoss('wipose', 0.02, 0.04, 0.005, warmup_epochs=5,
+                               aux_loss_type='smooth_l1', aux_beta=0.05,
+                               aux_confidence_weighting=True, lambda_rel=0.05)
+        conf = torch.ones(2, 8, 18)
+        # Zero at exact match and invariant to global translation.
+        z, cz = fn(y, y, epoch=5, return_components=True, confidence=conf)
+        self.assertEqual(float(z), 0.0)
+        self.assertEqual(float(cz['L_rel']), 0.0)
+        _, ct = fn(y + 0.25, y, epoch=5, return_components=True, confidence=conf)
+        self.assertLess(float(ct['L_rel']), 1e-10)
+        # Downweights noisy low-confidence joint relative error.
+        pred = y + 0.02 * torch.randn_like(y)
+        y_noisy = y.clone(); y_noisy[:, :, 17, :] += 0.35
+        conf_low = conf.clone(); conf_low[:, :, 17] = 0.01
+        fn_unw = KinematicPoseLoss('wipose', 0.02, 0.04, 0.005, warmup_epochs=5,
+                                   aux_loss_type='smooth_l1', aux_beta=0.05,
+                                   aux_confidence_weighting=False, lambda_rel=0.05)
+        _, c_unw = fn_unw(pred, y_noisy, epoch=5, return_components=True, confidence=conf_low)
+        _, c_w = fn(pred, y_noisy, epoch=5, return_components=True, confidence=conf_low)
+        self.assertLess(float(c_w['L_rel']), float(c_unw['L_rel']))
+        torch.testing.assert_close(c_unw['L_mse'], c_w['L_mse'], rtol=0, atol=0)
+
+    def test_v7_mild_csi_augmentation_deterministic_and_finite(self):
+        torch.manual_seed(7)
+        x = torch.randn(2, 4, 9, 30, 5)
+        torch.testing.assert_close(apply_csi_augmentation(x, 'off'), x, rtol=0, atol=0)
+        aug = apply_csi_augmentation(x, 'mild')
+        self.assertEqual(aug.shape, x.shape)
+        self.assertTrue(torch.isfinite(aug).all())
+        self.assertGreater(float((aug - x).abs().max()), 1e-4)
+
 
 class DataAndRunTests(unittest.TestCase):
     def setUp(self):
@@ -306,19 +394,19 @@ class DataAndRunTests(unittest.TestCase):
         s_v5=settings(a,'full_v5',0)
         s_dec=settings(a,'decoder_fix',0)
         s_loss=settings(a,'loss_fix',0)
-        s_full=settings(a,'full',0)
-        self.assertEqual(s_orig.decoder_activation,'relu')
-        self.assertEqual((s_orig.lambda_bone,s_orig.lambda_smooth,s_orig.lambda_sym),(0.0,0.0,0.0))
+        s_v6=settings(a,'full_v6',0)
+        self.assertEqual((s_orig.dsk_layout,s_orig.decoder_type,s_orig.decoder_activation),('legacy','legacy','relu'))
+        self.assertEqual((s_orig.lambda_bone,s_orig.lambda_smooth,s_orig.lambda_sym,s_orig.lambda_rel),(0.0,0.0,0.0,0.0))
         self.assertEqual((s_v5.decoder_activation,s_v5.aux_loss_type,s_v5.aux_confidence_weighting,s_v5.lambda_bone),
                          ('relu','l1_mse',False,0.1))
         self.assertEqual((s_dec.decoder_activation,s_dec.aux_loss_type,s_dec.aux_confidence_weighting,s_dec.lambda_bone),
                          ('leaky_relu','l1_mse',False,0.1))
         self.assertEqual((s_loss.decoder_activation,s_loss.aux_loss_type,s_loss.aux_confidence_weighting,s_loss.lambda_bone),
                          ('relu','smooth_l1',True,0.02))
-        self.assertEqual((s_full.decoder_activation,s_full.aux_loss_type,s_full.aux_confidence_weighting,s_full.lambda_bone),
-                         ('leaky_relu','smooth_l1',True,0.02))
+        self.assertEqual((s_v6.dsk_layout,s_v6.decoder_type,s_v6.decoder_activation,s_v6.aux_loss_type,s_v6.lambda_bone,s_v6.lambda_rel),
+                         ('legacy','legacy','leaky_relu','smooth_l1',0.02,0.0))
         # Run ablation_v6 preset end-to-end and verify decoder health metrics + trainability log.
-        rc=main(['--dataset-root',str(self.data),'--mode','pilot','--variants','ablation_v6','--window','4',
+        rc=main(['--recipe','v6_sgd','--dataset-root',str(self.data),'--mode','pilot','--variants','ablation_v6','--window','4',
                  '--batch-size','2','--eval-batch-size','2','--pilot-train-windows','4','--pilot-eval-windows','2',
                  '--warmup-epochs','1','--device','cpu','--cache','off','--output',str(self.root/'runs'),
                  '--trainability-every','1'])
@@ -326,21 +414,93 @@ class DataAndRunTests(unittest.TestCase):
         suite=next((self.root/'runs').iterdir())
         comp=json.loads((suite/'comparison.json').read_text(encoding='utf-8'))
         self.assertEqual(comp['status'],'complete')
-        self.assertEqual([r['variant'] for r in comp['rows']],['decoder_fix','loss_fix','full'])
+        self.assertEqual([r['variant'] for r in comp['rows']],['decoder_fix','loss_fix','full_v6'])
         for row in comp['rows']:
             self.assertIn('decoder_fc1_post_all_zero_pct',row)
             self.assertIn('decoder_fc1_mean_pos_units',row)
             self.assertIn('pred_pose_std_px',row)
             self.assertTrue(np.isfinite(row['pred_pose_std_px']))
-        full_trace=[json.loads(line) for line in (suite/'seed_0/full/trainability.jsonl').read_text(encoding='utf-8').splitlines()]
+        full_trace=[json.loads(line) for line in (suite/'seed_0/full_v6/trainability.jsonl').read_text(encoding='utf-8').splitlines()]
         self.assertIn('decoder_before_update',full_trace[0])
         self.assertIn('fc1_grad_norm',full_trace[0]['decoder_gradients'])
-        # Contract guard must refuse resuming full checkpoint with a different decoder activation.
+        # Contract guard must refuse resuming checkpoint with a different decoder activation.
         bundle=proposal_bundle(a)
-        mismatch_cfg=settings(a,'full',0,suite/'seed_0/full/last.pt')
+        a_v6=make_parser().parse_args(['--recipe','v6_sgd','--dataset-root',str(self.data),'--mode','pilot','--window','4',
+            '--batch-size','2','--eval-batch-size','2','--epochs','2','--warmup-epochs','1',
+            '--pilot-train-windows','4','--pilot-eval-windows','2','--device','cpu','--cache','off',
+            '--cache-dir',str(self.root/'cache'),'--checkpoint-every','2','--trainability-every','1'])
+        a_v6.seeds=[0];a_v6.source_fingerprint=json.loads((suite/'source_manifest.json').read_text())['fingerprint']
+        mismatch_cfg=settings(a_v6,'full_v6',0,suite/'seed_0/full_v6/last.pt')
         mismatch_cfg.decoder_activation='relu'
         with self.assertRaisesRegex(ValueError,'Resume contract mismatch'):
-            fit(mismatch_cfg,'wipose','xy_full',bundle,suite/'seed_0/full')
+            fit(mismatch_cfg,'wipose','xy_full',bundle,suite/'seed_0/full_v6')
+
+    def test_v7_fair_recipe_ablation_preset_and_refiner_monitoring(self):
+        # Verify default v7 recipe applies identically to original and v7_full.
+        p_train=apply_recipe(make_parser().parse_args(['--dataset-root',str(self.data),'--mode','train']))
+        s_orig=settings(p_train,'original',0)
+        s_dsk=settings(p_train,'v7_dsk_dec',0)
+        s_tcn=settings(p_train,'v7_tcn',0)
+        s_kin=settings(p_train,'v7_kinematic',0)
+        s_full=settings(p_train,'v7_full',0)
+        for shared_key in ('optimizer','lr','weight_decay','schedule','lr_warmup_epochs','epochs','batch_size','grad_clip','csi_aug'):
+            self.assertEqual(getattr(s_orig,shared_key),getattr(s_full,shared_key))
+        self.assertEqual((s_orig.optimizer,s_orig.schedule,s_orig.epochs,s_orig.batch_size,s_orig.grad_clip),
+                         ('adamw','warmup_cosine',60,8,1.0))
+        self.assertEqual((s_orig.dsk_layout,s_orig.decoder_type,s_orig.decoder_activation),('legacy','legacy','relu'))
+        self.assertEqual((s_dsk.dsk_layout,s_dsk.decoder_type,s_dsk.temporal_block,s_dsk.lambda_bone),
+                         ('corrected','wide_ln','legacy',0.0))
+        self.assertEqual((s_tcn.dsk_layout,s_tcn.decoder_type,s_tcn.temporal_block,s_tcn.lambda_bone),
+                         ('corrected','wide_ln','pose_multiscale_v7',0.0))
+        self.assertEqual((s_kin.dsk_layout,s_kin.decoder_type,s_kin.temporal_block,s_kin.lambda_bone,s_kin.lambda_rel),
+                         ('corrected','wide_ln','legacy',0.02,0.02))
+        self.assertEqual((s_full.dsk_layout,s_full.decoder_type,s_full.temporal_block,s_full.lambda_smooth,s_full.lambda_rel),
+                         ('corrected','wide_ln','pose_multiscale_v7',0.04,0.02))
+        # End-to-end pilot of ablation_v7 preset (5 variants).
+        rc=main(['--dataset-root',str(self.data),'--mode','pilot','--variants','ablation_v7','--window','4',
+                 '--batch-size','2','--eval-batch-size','2','--pilot-train-windows','4','--pilot-eval-windows','2',
+                 '--warmup-epochs','1','--lr-warmup-epochs','1','--device','cpu','--cache','off',
+                 '--output',str(self.root/'runs'),'--trainability-every','1'])
+        self.assertEqual(rc,0)
+        suite=next((self.root/'runs').iterdir())
+        comp=json.loads((suite/'comparison.json').read_text(encoding='utf-8'))
+        self.assertEqual(comp['status'],'complete')
+        self.assertEqual([r['variant'] for r in comp['rows']],['original','v7_dsk_dec','v7_tcn','v7_kinematic','v7_full'])
+        # Verify refiner temporal monitoring & L_rel logging in v7_full.
+        v7_trace=[json.loads(line) for line in (suite/'seed_0/v7_full/trainability.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertIn('extra_temporal',v7_trace[-1])
+        self.assertIn('refiner',v7_trace[-1]['extra_temporal'])
+        with (suite/'seed_0/v7_full/metrics.csv').open(encoding='utf-8') as stream:
+            mrows=list(csv.DictReader(stream))
+        self.assertIn('L_rel',mrows[1])
+        self.assertGreater(float(mrows[1]['weighted_L_rel']),0.0)
+        # Verify warmup_cosine LR schedule progressed cleanly.
+        self.assertGreater(float(mrows[0]['lr']),0.0)
+        # Verify MM-Fi CLI split override + v7_full preflight active_params.
+        mroot=self.root/'mmfi_v7';rng=np.random.default_rng(9)
+        for subject in range(1,7):
+            d=mroot/f'E01/S{subject:02d}/A01';(d/'wifi-csi').mkdir(parents=True)
+            np.save(d/'ground_truth.npy',rng.normal(size=(8,17,3)).astype('float32')*1000)
+            for i in range(1,9):
+                scipy.io.savemat(d/f'wifi-csi/frame{i:03d}.mat',{'CSIamp':rng.random((3,114,10)).astype('float32')})
+        mcfg={'modality':'wifi-csi','data_unit':'frame','protocol':'protocol3','split_to_use':'random_split',
+              'manual_split':{'train_dataset':{'subjects':['S01','S02','S03','S04'],'actions':['A01']},
+                              'val_dataset':{'subjects':['S05','S06'],'actions':['A01']}}}
+        mp=self.root/'mmfi_v7.yaml';mp.write_text(yaml.safe_dump(mcfg))
+        ma=make_parser().parse_args(['--dataset','mmfi','--dataset-root',str(mroot),'--config',str(mp),
+            '--mmfi-label-unit','mm','--mmfi-split','manual_split','--window','4','--batch-size','2',
+            '--mode','preflight','--device','cpu','--cache','off'])
+        apply_recipe(ma)
+        mb=proposal_bundle(ma)
+        self.assertIn('manual_split',mb.split['origin'])
+        pf=preflight_model(ma,'v7_full',mb)
+        self.assertEqual(pf['output_shape'],[2,4,17,3])
+        self.assertEqual(pf['dsk_layout'],'corrected')
+        self.assertEqual(pf['decoder_type'],'wide_ln')
+        self.assertEqual(pf['temporal_block'],'pose_multiscale_v7')
+        self.assertFalse(pf['aux_confidence_weighting'])
+        self.assertGreater(pf['active_params'],0)
+        self.assertIn('L_rel',pf['components'])
 
 
 if __name__=='__main__':

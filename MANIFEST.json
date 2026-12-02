@@ -1,12 +1,22 @@
 {
-  "release": "ST-DSKPose-Full-v6",
+  "release": "ST-DSKPose-Full-v7",
   "date": "2026-12-02",
-  "parent_commit": "0b0962d37232d260533dd194834c5c0a4a152c63",
+  "parent_commit": "776cfc23dc4a48cbe12e78124e647d894c4f94ea",
   "files": [
     {
       "path": ".gitignore",
-      "sha256": "c1cc0d6d184b000d175d8c237b49d4ed98c4e463380569cddc8ff2ab5e8b90c5",
-      "bytes": 433
+      "sha256": "cd261197db3073ca6b487a5a1195e19b04017c45a9f31b6e221fd5085fbc738a",
+      "bytes": 457
+    },
+    {
+      "path": "ERROR_LOG.md",
+      "sha256": "dfce39fedff7115987b98f21012ea0a045c839150044663e8f952b27d43e8929",
+      "bytes": 4080
+    },
+    {
+      "path": "README.md",
+      "sha256": "6221cc099d6550602de7f62a42f2a840e41b6088ff3593a5618ebdd90c536366",
+      "bytes": 8753
     },
     {
       "path": "benchmark_wipose_io.py",
@@ -35,8 +45,8 @@
     },
     {
       "path": "dataset_lib/proposal_data.py",
-      "sha256": "b7e67d782f0ad70a51bca26b9e4f2caecdae661aa41619ee45596f5e766aa5f2",
-      "bytes": 12325
+      "sha256": "65d5ab9ffd666778f880f567da41a155314eff6f0b17e93e38c5777793e52d3e",
+      "bytes": 12662
     },
     {
       "path": "dataset_lib/training_data.py",
@@ -74,6 +84,11 @@
       "bytes": 8655
     },
     {
+      "path": "docs/README_V6.md",
+      "sha256": "3c2f46a267063128d158012a2b5b4fa7c73e0ad30e3bde8f0af3440a956cca7c",
+      "bytes": 9276
+    },
+    {
       "path": "docs/SO_SANH_CODE_CU_MOI.md",
       "sha256": "84cc553d8eac0ef27f007a705c42f0d61fbfb0b67b445f3c1e563db725a36ee2",
       "bytes": 5266
@@ -104,14 +119,9 @@
       "bytes": 6818
     },
     {
-      "path": "ERROR_LOG.md",
-      "sha256": "dfce39fedff7115987b98f21012ea0a045c839150044663e8f952b27d43e8929",
-      "bytes": 4080
-    },
-    {
-      "path": "model/__init__.py",
-      "sha256": "60cf7cc9f0729ad4a274d92634b5ea29e6eedcd80154704e2b17c4e0044ddee9",
-      "bytes": 109
+      "path": "model/HPE_Wipose.py",
+      "sha256": "248d5f82427d935514f4eeb6a6760567d92f388cdf7be62eea6d81ba4c1c533d",
+      "bytes": 2425
     },
     {
       "path": "model/HPE_no_denoiser.py",
@@ -119,19 +129,24 @@
       "bytes": 1737
     },
     {
-      "path": "model/HPE_Wipose.py",
-      "sha256": "248d5f82427d935514f4eeb6a6760567d92f388cdf7be62eea6d81ba4c1c533d",
-      "bytes": 2425
+      "path": "model/__init__.py",
+      "sha256": "60cf7cc9f0729ad4a274d92634b5ea29e6eedcd80154704e2b17c4e0044ddee9",
+      "bytes": 109
     },
     {
       "path": "model/st_hpe.py",
-      "sha256": "0668d775024693dc0c1f13052d2c2a947bb5402e455fedd497ea38bd089e82a5",
-      "bytes": 6859
+      "sha256": "8611076932655ef41a18d37a45d91f58730d6aea083a4674dd099b194b1ade9f",
+      "bytes": 8506
     },
     {
       "path": "model/tcn_block.py",
-      "sha256": "9a0fea02dbddb54ab185ee67b0231f1c6cef006b9b12b19f7cbd409b3f20fa61",
-      "bytes": 4054
+      "sha256": "e2579bfd81461cd6bb5f58a1dc878f09ce37ec1ecd5f206b92c34fee215f4fb2",
+      "bytes": 7299
+    },
+    {
+      "path": "model/utils/SKNet.py",
+      "sha256": "176aa13fa587ed28d0ffa23d3b3619418af6d0101cbb8357a24b86763be1d03f",
+      "bytes": 8831
     },
     {
       "path": "model/utils/__init__.py",
@@ -144,24 +159,19 @@
       "bytes": 1161
     },
     {
-      "path": "model/utils/SKNet.py",
-      "sha256": "176aa13fa587ed28d0ffa23d3b3619418af6d0101cbb8357a24b86763be1d03f",
-      "bytes": 8831
-    },
-    {
       "path": "model/utils/utils.py",
       "sha256": "4981bf207b485cb7289c25b805f7eb42944e378d31a729c4e073789f947bd214",
       "bytes": 4706
     },
     {
+      "path": "model/wide_decoder.py",
+      "sha256": "ff7bcd87ceb0bcd5f8f7930925cdead411c2f0a3f95aa9d42667de5ce36a2ef4",
+      "bytes": 3401
+    },
+    {
       "path": "probe_trainability.py",
       "sha256": "0d03980b33cdd1a8a78bd8005b37c70fdfb54887696c2cf4988a8beff1b32cad",
       "bytes": 9190
-    },
-    {
-      "path": "README.md",
-      "sha256": "3c2f46a267063128d158012a2b5b4fa7c73e0ad30e3bde8f0af3440a956cca7c",
-      "bytes": 9276
     },
     {
       "path": "requirements-wipose-trial.txt",
@@ -185,8 +195,8 @@
     },
     {
       "path": "run_full_proposal.py",
-      "sha256": "6350040c788b1ae72b6f386b5eff2d8f30b08888571c2a8eef35050ab3aba7f8",
-      "bytes": 25480
+      "sha256": "a32bf817c23f8dd51ef2c6030aa2a7a4e78c0230ac7471b09b13cfe2b50e87ed",
+      "bytes": 32872
     },
     {
       "path": "run_wipose_ablation.py",
@@ -215,8 +225,8 @@
     },
     {
       "path": "test_full_proposal.py",
-      "sha256": "9e148f04ee6373ac01fff016baea3c52aca239140d8f3fa04b5bf19381135545",
-      "bytes": 20783
+      "sha256": "1156c0768d0e132ca53d5dd2e9a0048181fcbdf52e3c8967f2644cb9b221e274",
+      "bytes": 32163
     },
     {
       "path": "test_reliability.py",
@@ -270,8 +280,8 @@
     },
     {
       "path": "training.py",
-      "sha256": "ce133f2944a00e72a4d0e6ed0eeebcc348e42df7ac178b15cc8f23bdb5207fbc",
-      "bytes": 26803
+      "sha256": "a11371194df751fc7f676dc4aec6ea43fc94eb85349383db0e847c19e60a1ce1",
+      "bytes": 28834
     },
     {
       "path": "training_cli.py",
@@ -300,8 +310,8 @@
     },
     {
       "path": "utils/losses.py",
-      "sha256": "b54f6d00b5c7f13c27707c1f5c0e96c8db95b7e63db6cfbe54d320861f519c53",
-      "bytes": 6184
+      "sha256": "26c63c188690ad47b2b129335825c8ff4c3c5f80f3102c3f8cb475c3e5aa8d9e",
+      "bytes": 7238
     },
     {
       "path": "utils/metrics.py",
@@ -320,8 +330,8 @@
     },
     {
       "path": "utils/trainability.py",
-      "sha256": "0fbadb2ae18b39c9f2068b20251a0f53a2555f12349fca2244441bc5111e9bf6",
-      "bytes": 7902
+      "sha256": "e097172c60cd26954482c911a5efbd6a2511b0fbc9a807eb5378ed30ba2a5c3c",
+      "bytes": 11858
     },
     {
       "path": "validate_portable.py",
@@ -339,11 +349,6 @@
       "bytes": 1041
     },
     {
-      "path": "validation/validate_full_final_resume.py",
-      "sha256": "25ecae06e9ad3a494a741f4c4fc746350847566a49068b35f4b878e9a9f106fb",
-      "bytes": 1575
-    },
-    {
       "path": "validation/VALIDATION_FULL_V5.json",
       "sha256": "99e93ab3ecbe5d6f5e139c8d2b747963dd9114b2b0af7483f8164731f587c776",
       "bytes": 3988
@@ -352,6 +357,11 @@
       "path": "validation/VALIDATION_FULL_V6.json",
       "sha256": "eebdccddf0ad8826289a98f9209fa8f78bc42ea91ad3f61a99dbc2f72705be3f",
       "bytes": 4059
+    },
+    {
+      "path": "validation/validate_full_final_resume.py",
+      "sha256": "25ecae06e9ad3a494a741f4c4fc746350847566a49068b35f4b878e9a9f106fb",
+      "bytes": 1575
     },
     {
       "path": "verify_package.py",
@@ -383,6 +393,5 @@
       "sha256": "67b94d929ac0513ffe91902cc5a0b221f2b65e4c038bbf96df012a707290f8c3",
       "bytes": 4521
     }
-  ],
-  "note": "Source package only. Real runs/checkpoints and historical results remain in their separate archives."
+  ]
 }

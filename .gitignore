@@ -29,6 +29,7 @@ runs_wipose_v4/
 runs_trainability/
 runs_full_proposal/
 runs_full_proposal_v6/
+runs_full_proposal_v7/
 dist/
 ablation_archive/
 *.rar

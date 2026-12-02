@@ -1,7 +1,9 @@
-"""ST-HPE using the original backbone and decoder, with optional upgrades.
+"""ST-HPE using the original backbone and decoder, with versioned upgrades (v7).
 
 4D input produces a single pose. 5D [B,W,C,F,T] input produces W poses;
 W denotes pose frames and T denotes CSI samples inside each frame.
+Unchanged HPE-Li (`original`) keeps legacy DSK, standard pooling, legacy 32-dim ReLU
+decoder, and no temporal blocks (zero numerical drift vs upstream HPE-Li).
 """
 import math
 import time
@@ -9,16 +11,18 @@ import torch
 from torch import nn
 from .HPE_no_denoiser import OriginalHPE
 from .HPE_Wipose import HPEWiPoseModel
-from .tcn_block import MultiScaleDilatedTCN, ShortGatedTCN, ShortResidualTCN
+from .tcn_block import MultiScaleDilatedTCN, PoseMultiScaleTCNv7, ShortGatedTCN, ShortResidualTCN
+from .wide_decoder import WideStabilizedDecoder
 from .utils.SKNet import SKConv
 
 
 class STHPE(nn.Module):
-    architecture_version = 6
+    architecture_version = 7
 
     def __init__(self, dataset="mmfi", use_tcn=True, direct_3d=True, temporal_axis="csi",
                  dsk_layout='legacy', pooling_mode='auto', temporal_block='legacy',
-                 decoder_activation='relu', decoder_negative_slope=0.1):
+                 decoder_activation='relu', decoder_negative_slope=0.1,
+                 decoder_type='legacy', decoder_hidden_dim=128, decoder_dropout=0.1):
         super().__init__()
         if dataset not in ("mmfi", "wipose"):
             raise ValueError("dataset must be mmfi or wipose")
@@ -31,17 +35,22 @@ class STHPE(nn.Module):
         self.use_tcn = use_tcn
         if dsk_layout not in ('legacy', 'corrected') or pooling_mode not in ('auto', 'standard', 'preserve_csi'):
             raise ValueError('Invalid DSK layout or pooling mode')
-        if temporal_block not in ('legacy', 'short_gated', 'short_residual', 'pose_multiscale'):
+        if temporal_block not in ('legacy', 'short_gated', 'short_residual', 'pose_multiscale', 'pose_multiscale_v7'):
             raise ValueError('Invalid temporal block')
+        if decoder_type not in ('legacy', 'wide_ln'):
+            raise ValueError('decoder_type must be legacy or wide_ln')
         if decoder_activation not in ('relu', 'leaky_relu', 'gelu'):
             raise ValueError('decoder_activation must be relu, leaky_relu, or gelu')
         if not math.isfinite(decoder_negative_slope) or not (0.0 < decoder_negative_slope < 1.0):
             raise ValueError('decoder_negative_slope must be finite and in (0, 1)')
-        if temporal_block == 'pose_multiscale' and temporal_axis != 'pose':
-            raise ValueError('pose_multiscale requires actual ordered pose windows')
+        if temporal_block in ('pose_multiscale', 'pose_multiscale_v7') and temporal_axis != 'pose':
+            raise ValueError(f'{temporal_block} requires actual ordered pose windows')
         if temporal_block in ('short_gated', 'short_residual') and (dataset != 'wipose' or temporal_axis != 'csi'):
             raise ValueError('Short TCN currently supports native WiPose CSI only')
         self.dsk_layout, self.temporal_block = dsk_layout, temporal_block
+        self.decoder_type = decoder_type
+        self.decoder_hidden_dim = int(decoder_hidden_dim)
+        self.decoder_dropout = float(decoder_dropout)
         self.decoder_activation = decoder_activation
         self.decoder_negative_slope = float(decoder_negative_slope)
         self.pooling_mode = pooling_mode
@@ -52,27 +61,45 @@ class STHPE(nn.Module):
             raise ValueError('preserve_csi pooling is defined for native WiPose only')
         if use_tcn and temporal_block == 'legacy' and dataset == 'wipose' and temporal_axis == 'csi' and self.pooling_mode != 'preserve_csi':
             raise ValueError('Late WiPose CSI TCN needs preserve_csi pooling; standard pooling leaves T=1')
+
         self.backbone = OriginalHPE() if dataset == "mmfi" else HPEWiPoseModel()
         for module in self.backbone.modules():
             if isinstance(module, SKConv):
                 module.layout_mode = dsk_layout
-        # Only alter decoder activation for improved variants; original keeps ReLU untouched.
-        # Activation swap adds 0 parameters and consumes 0 RNG draws, preserving identical init.
-        if decoder_activation == 'leaky_relu':
-            self.backbone.regression.relu = nn.LeakyReLU(negative_slope=self.decoder_negative_slope)
-        elif decoder_activation == 'gelu':
-            self.backbone.regression.relu = nn.GELU()
+
+        output_dim = self.joints * (3 if direct_3d else 2)
+        if decoder_type == 'wide_ln':
+            in_dim = self.backbone.regression.fc1.in_features
+            use_refiner = bool(use_tcn and temporal_block == 'pose_multiscale_v7')
+            self.backbone.regression = WideStabilizedDecoder(
+                input_dim=in_dim,
+                output_dim=output_dim,
+                hidden_dim=self.decoder_hidden_dim,
+                negative_slope=self.decoder_negative_slope,
+                dropout=self.decoder_dropout,
+                use_temporal_refiner=use_refiner,
+            )
+        else:
+            # Only alter decoder activation for improved variants; original keeps ReLU untouched.
+            # Activation swap adds 0 parameters and consumes 0 RNG draws, preserving identical init.
+            if decoder_activation == 'leaky_relu':
+                self.backbone.regression.relu = nn.LeakyReLU(negative_slope=self.decoder_negative_slope)
+            elif decoder_activation == 'gelu':
+                self.backbone.regression.relu = nn.GELU()
+            if direct_3d:
+                old = self.backbone.regression.fc3
+                self.backbone.regression.fc3 = nn.Linear(old.in_features, output_dim)
+
         channels = 128 if dataset == "mmfi" else 256
-        if direct_3d:
-            old = self.backbone.regression.fc3
-            self.backbone.regression.fc3 = nn.Linear(old.in_features, self.joints * 3)
-        # Keep backbone/decoder initialization identical across XYZ ablations.
+        # Keep backbone/decoder initialization identical across temporal ablations.
         if not use_tcn:
             self.tcn = nn.Identity()
         elif temporal_block == 'short_gated':
             self.tcn = ShortGatedTCN(64)
         elif temporal_block == 'short_residual':
             self.tcn = ShortResidualTCN(64)
+        elif temporal_block == 'pose_multiscale_v7':
+            self.tcn = PoseMultiScaleTCNv7(channels, mid_channels=128, dilations=(1, 2), zero_init_output=True)
         elif temporal_block == 'pose_multiscale':
             self.tcn = MultiScaleDilatedTCN(channels, zero_init_output=True)
         else:
@@ -115,8 +142,11 @@ class STHPE(nn.Module):
             x = torch.nn.functional.adaptive_avg_pool2d(x, (7, 1))
         if self.dataset == "mmfi":
             x = pool(x, (2, 2))
-        pose = self.backbone.regression(x).reshape(
-            x.shape[0], self.joints, 3 if self.direct_3d else 2)
+        if isinstance(self.backbone.regression, WideStabilizedDecoder):
+            decoded = self.backbone.regression(x, sequence_shape=sequence_shape)
+        else:
+            decoded = self.backbone.regression(x)
+        pose = decoded.reshape(x.shape[0], self.joints, 3 if self.direct_3d else 2)
         if sequence_shape is not None:
             pose = pose.reshape(*sequence_shape, self.joints, pose.shape[-1])
         return pose, time.perf_counter() - start

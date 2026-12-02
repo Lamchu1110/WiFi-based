@@ -8,21 +8,24 @@ from torch.nn import functional as F
 class KinematicPoseLoss(nn.Module):
     def __init__(self, dataset="mmfi", lambda_bone=0.1, lambda_smooth=0.05,
                  lambda_sym=0.02, warmup_epochs=10, symmetry_mode="target",
-                 aux_loss_type="l1_mse", aux_beta=0.05, aux_confidence_weighting=False):
+                 aux_loss_type="l1_mse", aux_beta=0.05, aux_confidence_weighting=False,
+                 lambda_rel=0.0):
         super().__init__()
         if dataset == "mmfi":
             bones = [(0,1),(1,2),(2,3),(0,4),(4,5),(5,6),(0,7),(7,8),
                      (8,9),(9,10),(8,11),(11,12),(12,13),(8,14),(14,15),(15,16)]
             symmetric = [(0,3),(1,4),(2,5),(10,13),(11,14),(12,15)]
             self.joints = 17
+            self.root_joint = 0  # Pelvis hub
         elif dataset == "wipose":
             bones = [(1,2),(2,3),(3,4),(1,5),(5,6),(6,7),(1,8),(8,9),
                      (9,10),(1,11),(11,12),(12,13),(1,0),(0,14),(14,16),(0,15),(15,17)]
             symmetric = [(0,3),(1,4),(2,5),(6,9),(7,10),(8,11),(13,15),(14,16)]
             self.joints = 18
+            self.root_joint = 1  # Neck hub (high-confidence anatomical root)
         else:
             raise ValueError("dataset must be mmfi or wipose")
-        if not all(math.isfinite(v) and v >= 0 for v in (warmup_epochs, lambda_bone, lambda_smooth, lambda_sym)):
+        if not all(math.isfinite(v) and v >= 0 for v in (warmup_epochs, lambda_bone, lambda_smooth, lambda_sym, lambda_rel)):
             raise ValueError("Weights and warmup_epochs must be nonnegative")
         if symmetry_mode not in ("target", "prior"):
             raise ValueError("symmetry_mode must be target or prior")
@@ -34,6 +37,7 @@ class KinematicPoseLoss(nn.Module):
         self.aux_loss_type = aux_loss_type
         self.aux_beta = float(aux_beta)
         self.aux_confidence_weighting = bool(aux_confidence_weighting)
+        self.lambda_rel = float(lambda_rel)
         self.register_buffer("bones", torch.tensor(bones, dtype=torch.long))
         self.register_buffer("symmetric", torch.tensor(symmetric, dtype=torch.long))
         self.weights = (lambda_bone, lambda_smooth, lambda_sym)
@@ -59,7 +63,7 @@ class KinematicPoseLoss(nn.Module):
         pred, target = pred.float(), target.float()
         if not torch.isfinite(pred).all() or not torch.isfinite(target).all():
             raise ValueError("Pose loss received NaN/Inf")
-        w_bone = w_sym = w_vel = None
+        w_bone = w_sym = w_vel = w_rel = None
         if self.aux_confidence_weighting and confidence is not None:
             conf = confidence.float()
             if conf.shape != pred.shape[:-1]:
@@ -72,6 +76,9 @@ class KinematicPoseLoss(nn.Module):
             w_sym = torch.minimum(w_bone[..., self.symmetric[:, 0]], w_bone[..., self.symmetric[:, 1]])
             if pred.ndim == 4 and pred.shape[1] > 1:
                 w_vel = torch.minimum(w[:, 1:], w[:, :-1]).unsqueeze(-1)
+            if self.lambda_rel > 0.0:
+                w_root = w[..., self.root_joint:self.root_joint + 1]
+                w_rel = torch.minimum(w, w_root).unsqueeze(-1)
         def lengths(pose):
             return torch.linalg.vector_norm(
                 pose[..., self.bones[:, 0], :] - pose[..., self.bones[:, 1], :], dim=-1)
@@ -97,9 +104,20 @@ class KinematicPoseLoss(nn.Module):
             "L_smooth": self._weighted_mean(vel_err, w_vel) if has_vel else zero,
             "L_sym": self._weighted_mean(sym_err, w_sym),
         }
+        if self.lambda_rel > 0.0:
+            rel_pred = pred - pred[..., self.root_joint:self.root_joint + 1, :]
+            rel_targ = target - target[..., self.root_joint:self.root_joint + 1, :]
+            if self.aux_loss_type == "l1_mse":
+                rel_err = (rel_pred - rel_targ).square()
+            else:
+                rel_err = F.smooth_l1_loss(rel_pred, rel_targ, beta=self.aux_beta, reduction="none")
+            components["L_rel"] = self._weighted_mean(rel_err, w_rel)
         # Epoch 0 is MSE-only; ramp auxiliary terms to full strength by epoch warmup_epochs.
-        scale = min(float(epoch) / self.warmup_epochs, 1.0) if self.warmup_epochs else 1.0
-        total = components["L_mse"] + scale * sum(
-            weight * components[key] for weight, key in
-            zip(self.weights, ("L_bone", "L_smooth", "L_sym")))
+        scale = min(epoch / self.warmup_epochs, 1.0) if self.warmup_epochs else 1.0
+        aux_total = (self.weights[0] * components["L_bone"]
+                     + self.weights[1] * components["L_smooth"]
+                     + self.weights[2] * components["L_sym"])
+        if self.lambda_rel > 0.0:
+            aux_total = aux_total + self.lambda_rel * components["L_rel"]
+        total = components["L_mse"] + scale * aux_total
         return (total, components) if return_components else total

@@ -77,8 +77,14 @@ class MMFiSequenceFrames(Dataset):
         if not args.mmfi_label_unit:
             raise ValueError('MM-Fi requires explicit --mmfi-label-unit m or mm after inspecting annotation units')
         config = yaml.safe_load(args.config.read_text(encoding='utf-8'))
+        if getattr(args, 'mmfi_protocol', None):
+            config['protocol'] = args.mmfi_protocol
+        if getattr(args, 'mmfi_split', None):
+            config['split_to_use'] = args.mmfi_split
         if config['modality'] != 'wifi-csi' or config['data_unit'] != 'frame':
             raise ValueError('Expected MM-Fi frame/wifi-csi configuration')
+        self.mmfi_protocol = config['protocol']
+        self.mmfi_split = config['split_to_use']
         forms = decode_config(config)
         store = MMFiStore(args.dataset_root,args.dataset_zip)
         parts = [MMFiFrames(store,forms[name]['data_form']) for name in ('train_dataset','val_dataset')]
@@ -183,7 +189,7 @@ def proposal_bundle(args):
         raw = MMFiSequenceFrames(args)
         outer_train,test = raw.outer_train,raw.test
         target_format,unit = 'xyz','m'
-        origin = 'outer train/test sequences from MM-Fi config; heldout is test'
+        origin = f'outer train/test sequences from MM-Fi config ({raw.mmfi_protocol}/{raw.mmfi_split}); heldout is test'
     if args.stage == 'develop':
         train,val = train_test_split(sorted(outer_train),test_size=args.validation_fraction,random_state=args.validation_seed)
     else:
