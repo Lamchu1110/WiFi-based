@@ -1,7 +1,7 @@
 {
-  "release": "ST-DSKPose-Full-v8",
-  "date": "2026-12-03",
-  "parent_commit": "38480e120b0a282ea2aaf2cb36a3d6b56bfe21f2",
+  "release": "ST-DSKPose-SOTA-Benchmark-v8",
+  "date": "2026-12-08",
+  "parent_commit": "78ba1756ad6f335dc047673234e3a89a87c7109e",
   "files": [
     {
       "path": ".gitignore",
@@ -13,7 +13,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "71404d0f02c8147b699f13f0f3b2a874de6bb9d678957aefff0ced4a3edffa49"
+      "sha256": "8436f3fa4f573940674a761caa2e2d66517694211a9e9bbd77944e3b4a3c252f"
     },
     {
       "path": "benchmark_wipose_io.py",
@@ -37,7 +37,7 @@
     },
     {
       "path": "dataset_lib/proposal_data.py",
-      "sha256": "fb300e636afc313e49bce59bfb1b0d0310ea9c7192b0977709a4d32ac7bf5ca4"
+      "sha256": "1c9d6027c0b7328844a139516812e601f50b329ae9b2b1d3225cabbb93d9ddc4"
     },
     {
       "path": "dataset_lib/training_data.py",
@@ -76,6 +76,10 @@
       "sha256": "6221cc099d6550602de7f62a42f2a840e41b6088ff3593a5618ebdd90c536366"
     },
     {
+      "path": "docs/README_V8.md",
+      "sha256": "06a0ada2cffda59a37bb143417feca36e1677eff133c1adc553475750978c0a8"
+    },
+    {
       "path": "docs/SO_SANH_CODE_CU_MOI.md",
       "sha256": "84cc553d8eac0ef27f007a705c42f0d61fbfb0b67b445f3c1e563db725a36ee2"
     },
@@ -109,7 +113,11 @@
     },
     {
       "path": "model/__init__.py",
-      "sha256": "60cf7cc9f0729ad4a274d92634b5ea29e6eedcd80154704e2b17c4e0044ddee9"
+      "sha256": "d4d19a0eba862b59724510c14337ffa960cba6fd801232003a0718b5ee108522"
+    },
+    {
+      "path": "model/sota_baselines.py",
+      "sha256": "90318ef474246c75db39a1183560298b1c71f1212ac039f53d56f55a350f0002"
     },
     {
       "path": "model/st_hpe.py",
@@ -161,7 +169,7 @@
     },
     {
       "path": "run_full_proposal.py",
-      "sha256": "e23480b489369f6a585020670c5a4bf4123d20111238ff6a520a83ac0884b8cd"
+      "sha256": "b5fe1b1eba63a42b9ee87373ad08b893bcd1ad84527d4e70146542ae2125fafe"
     },
     {
       "path": "run_wipose_ablation.py",
@@ -194,6 +202,10 @@
     {
       "path": "test_sanity.py",
       "sha256": "3a1981a1275e22112df2459237ebfc0f5f85348ee250c9292b71425f5ce1fa24"
+    },
+    {
+      "path": "test_sota_baselines.py",
+      "sha256": "fe8130aae47ed4fb8b06231a51f07650413982c26df342e4af91585bccea2219"
     },
     {
       "path": "test_temporal_trainability.py",
@@ -229,7 +241,7 @@
     },
     {
       "path": "training.py",
-      "sha256": "81ee9afa2f3c07a28551a9e96e8ecac53a58c6e0a087708e7b8269ad6ec557ea"
+      "sha256": "1fa62f304fc6b4377431082b7e9374b5cf92fd9b4db5fab04aeaac7ca86c2f14"
     },
     {
       "path": "training_cli.py",
@@ -269,7 +281,7 @@
     },
     {
       "path": "utils/trainability.py",
-      "sha256": "cf2fab154292cf7baf6f3b0d591e448e53aba8c080da05bd8abe101cc897e507"
+      "sha256": "e77bcfe826f2d9d034ea1ac4593c42c3a3d829c8ae98c59cd040352f217f03d2"
     },
     {
       "path": "validate_portable.py",

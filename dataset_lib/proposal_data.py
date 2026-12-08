@@ -243,7 +243,10 @@ def proposal_bundle(args):
     eval_coverage = getattr(args, 'eval_coverage', None) or 'window'
     train_window_sampling = getattr(args, 'train_window_sampling', None) or 'fixed'
     variants = list(getattr(args, 'variants', []) or [])
-    has_frame_variants = any(v in ('original_paper_exact', 'original_fair_64') for v in variants)
+    has_frame_variants = any(
+        v in ('original_paper_exact', 'original_fair_64', 'basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose')
+        for v in variants
+    )
     if args.dataset == 'wipose':
         if args.dataset_zip:
             raise ValueError('Extract WiPose into Train/ and Test/ first')

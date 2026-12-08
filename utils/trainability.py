@@ -23,7 +23,10 @@ def count_active_parameters(model, sample_input):
 
     def make_hook():
         def _hook(mod, _inp, _out):
-            for p in mod.parameters(recurse=False):
+            # nn.MultiheadAttention accesses out_proj.weight/bias directly inside F.multi_head_attention_forward
+            # without calling out_proj.forward(), so recurse=True on MultiheadAttention counts out_proj honestly.
+            recurse = isinstance(mod, torch.nn.MultiheadAttention)
+            for p in mod.parameters(recurse=recurse):
                 active_ids.add(id(p))
         return _hook
 
@@ -52,6 +55,12 @@ def count_active_parameters(model, sample_input):
         'active_params': int(active),
         'unused_params': int(registered - active),
     }
+
+
+def supports_decoder_health(model):
+    """Return True if model exposes an HPE-Li/WideStabilizedDecoder with fc1 and relu."""
+    reg = getattr(getattr(model, 'backbone', None), 'regression', None)
+    return reg is not None and hasattr(reg, 'fc1') and hasattr(reg, 'relu')
 
 
 class DecoderHealthTracker:

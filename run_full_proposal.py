@@ -34,12 +34,12 @@ import numpy as np
 import torch
 
 from dataset_lib.proposal_data import proposal_bundle
-from model import STHPE
+from model import STHPE, SOTA_ARCHS, build_model
 from training import fit, SCENARIOS, pose_objective, seed_all
 from utils.experiment_archive import record_source
 from utils.losses import KinematicPoseLoss
 from utils.runtime import RunLock, Tee, atomic_json, replace_with_retry
-from utils.trainability import DecoderHealthTracker, count_active_parameters
+from utils.trainability import DecoderHealthTracker, count_active_parameters, supports_decoder_health
 
 ROOT = Path(__file__).resolve().parent
 VARIANTS = {
@@ -47,6 +47,11 @@ VARIANTS = {
         'original':             'baseline',
         'original_paper_exact': 'baseline',
         'original_fair_64':     'baseline',
+        'basic_cnn':            'baseline',
+        'metafi_pp':            'baseline',
+        'perunet':              'baseline',
+        'sknet_trans':          'baseline',
+        'dt_pose':              'baseline',
         'v8_dsk_dec':           'baseline',
         'v8_mse':               'tcn',
         'v8_kinematic':         'xy_kinematic',
@@ -67,6 +72,11 @@ VARIANTS = {
     },
     'mmfi': {
         'original':       'baseline',
+        'basic_cnn':      'xyz',
+        'metafi_pp':      'xyz',
+        'perunet':        'xyz',
+        'sknet_trans':    'xyz',
+        'dt_pose':        'xyz',
         'v8_dsk_dec':     'xyz',
         'v8_mse':         'xyz_tcn',
         'v8_kinematic':   'xyz_kinematic',
@@ -90,6 +100,8 @@ VARIANTS = {
 VARIANT_PRESETS = {
     'wipose': {
         'official_v8': ['original_paper_exact', 'original_fair_64', 'v8_mse', 'v8_full'],
+        'sota_wipose': ['basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose'],
+        'sota_all':    ['original_paper_exact', 'original_fair_64', 'basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose', 'v8_mse', 'v8_full'],
         'compare_v8':  ['original_fair_64', 'v8_full'],
         'ablation_v8': ['original_fair_64', 'v8_dsk_dec', 'v8_mse', 'v8_kinematic', 'v8_full'],
         'compare_v7':  ['original', 'v7_full'],
@@ -100,6 +112,8 @@ VARIANT_PRESETS = {
         'all_full':    ['original', 'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full', 'full_v6', 'full_v5'],
     },
     'mmfi': {
+        'sota_mmfi':   ['basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose'],
+        'sota_all':    ['original', 'basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose', 'v8_mse', 'v8_full'],
         'compare_v8':  ['original', 'v8_full'],
         'ablation_v8': ['original', 'v8_dsk_dec', 'v8_mse', 'v8_kinematic', 'v8_full'],
         'compare_v7':  ['original', 'v7_full'],
@@ -114,6 +128,8 @@ VARIANT_PRESETS = {
 V8_VARIANTS = {'v8_dsk_dec', 'v8_mse', 'v8_kinematic', 'v8_full'}
 # Frame-level home-turf WiPose baselines (64 independent shuffled frames matching att_wipose.py).
 FRAME_BASELINE_VARIANTS = {'original_paper_exact', 'original_fair_64'}
+# Contemporary SOTA WiFi-HPE frame-level baselines (same fair 64-frame recipe as original_fair_64).
+SOTA_VARIANTS = set(SOTA_ARCHS)
 # v7 architectural variants (corrected DSK + WideStabilizedDecoder + v7 temporal modules).
 V7_VARIANTS = {'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full', 'full'}
 # Legacy variants keeping exact original ReLU decoder.
@@ -222,7 +238,7 @@ def make_parser():
     p.add_argument('--mode', choices=['preflight', 'pilot', 'train'], default='preflight')
     p.add_argument('--stage', choices=['develop', 'final'], default='develop')
     p.add_argument('--variants', nargs='+', default=['original', 'v7_full'],
-                   help='Presets: official_v8, compare_v8, ablation_v8, compare_v7, ablation_v7, compare_v6, ablation_v6, all')
+                   help='Presets: official_v8, sota_wipose, sota_mmfi, sota_all, compare_v8, ablation_v8, compare_v7, ablation_v7, compare_v6, ablation_v6, all')
     p.add_argument('--seeds', nargs='+', type=int, default=None, help='Default train: 0 1 2; pilot/preflight: 0')
     p.add_argument('--epochs', type=int, default=None, help='Default from recipe (v8/v7: 60, v6_sgd: 50); pilot: 2')
     p.add_argument('--window', type=int, default=8)
@@ -307,20 +323,31 @@ def settings(args, variant, seed, resume=None):
     is_v8 = variant in V8_VARIANTS
     is_v7 = variant in V7_VARIANTS
     is_frame_baseline = variant in FRAME_BASELINE_VARIANTS
+    is_sota = variant in SOTA_VARIANTS
 
-    if is_v8:
+    if is_sota:
+        model_arch = variant
+        dsk_layout = 'none'
+        sk_residual = False
+        decoder_type = 'sota_native'
+        decoder_activation = 'native'
+        temporal_block = 'none'
+    elif is_v8:
+        model_arch = 'sthpe'
         dsk_layout = 'corrected'
         sk_residual = True
         decoder_type = 'wide_ln_v8'
         decoder_activation = 'leaky_relu'
         temporal_block = 'pose_subcarrier_v8' if use_tcn else 'legacy'
     elif is_v7:
+        model_arch = 'sthpe'
         dsk_layout = 'corrected'
         sk_residual = False
         decoder_type = 'wide_ln'
         decoder_activation = 'leaky_relu'
         temporal_block = 'pose_multiscale_v7' if use_tcn else 'legacy'
     else:
+        model_arch = 'sthpe'
         dsk_layout = 'legacy'
         sk_residual = False
         decoder_type = 'legacy'
@@ -391,8 +418,8 @@ def settings(args, variant, seed, resume=None):
                                  if (args.stage == 'final' and getattr(args, 'wipose_split', 'group_70_30') == 'official')
                                  else 'validation'),
         }
-    elif variant == 'original_fair_64':
-        # Strongest fair HPE-Li baseline: 64 independent shuffled frames + clean warmup_cosine recipe.
+    elif variant == 'original_fair_64' or is_sota:
+        # Fair frame-level baseline contract: 64 independent shuffled frames + clean warmup_cosine recipe.
         frame_bs = args.batch_size * args.window
         overrides = {
             'frame_level_train': True,
@@ -402,7 +429,7 @@ def settings(args, variant, seed, resume=None):
 
     cfg = {
         **vars(args),
-        'full_proposal_version': 8, 'seed': seed, 'resume': resume, 'legacy_objective': False,
+        'full_proposal_version': 8, 'model_arch': model_arch, 'seed': seed, 'resume': resume, 'legacy_objective': False,
         'objective_mode': 'paper_mse', 'metric_visibility': 'all', 'keep_last_batch': True,
         'frame_level_train': False,
         'temporal_axis': 'pose', 'dsk_layout': dsk_layout, 'sk_residual': sk_residual,
@@ -429,10 +456,12 @@ def preflight_model(args, variant, bundle):
     cfg = settings(args, variant, args.seeds[0])
     use_tcn, xyz, kinematic = SCENARIOS[VARIANTS[args.dataset][variant]]
     seed_all(cfg.seed, cfg.deterministic)
-    model = STHPE(args.dataset, use_tcn, xyz, cfg.temporal_axis, cfg.dsk_layout, cfg.pooling_mode, cfg.temporal_block,
-                  decoder_activation=cfg.decoder_activation, decoder_negative_slope=cfg.decoder_negative_slope,
-                  decoder_type=cfg.decoder_type, decoder_hidden_dim=cfg.decoder_hidden_dim,
-                  decoder_dropout=cfg.decoder_dropout, sk_residual=cfg.sk_residual).to(args.device)
+    model = build_model(args.dataset, use_tcn=use_tcn, direct_3d=xyz, temporal_axis=cfg.temporal_axis,
+                        model_arch=cfg.model_arch, dsk_layout=cfg.dsk_layout, pooling_mode=cfg.pooling_mode,
+                        temporal_block=cfg.temporal_block,
+                        decoder_activation=cfg.decoder_activation, decoder_negative_slope=cfg.decoder_negative_slope,
+                        decoder_type=cfg.decoder_type, decoder_hidden_dim=cfg.decoder_hidden_dim,
+                        decoder_dropout=cfg.decoder_dropout, sk_residual=cfg.sk_residual).to(args.device)
     src = bundle.full_splits['train'] if (cfg.frame_level_train and getattr(bundle, 'full_splits', None)) else bundle.train
     samples = [src[i] for i in range(min(cfg.batch_size, 2))]
     x = torch.stack([s['input_wifi-csi'] for s in samples]).to(args.device)
@@ -441,8 +470,13 @@ def preflight_model(args, variant, bundle):
     # Match training's independent dropout RNG across architectures.
     seed_all(cfg.seed + 1, cfg.deterministic)
     model.train()
-    with DecoderHealthTracker(model.backbone.regression) as tracker:
+    if supports_decoder_health(model):
+        with DecoderHealthTracker(model.backbone.regression) as tracker:
+            prediction = model(x)[0]
+        decoder_health = tracker.summary()
+    else:
         prediction = model(x)[0]
+        decoder_health = None
     criterion = KinematicPoseLoss(args.dataset, cfg.lambda_bone, cfg.lambda_smooth, cfg.lambda_sym,
                                   cfg.warmup_epochs, aux_loss_type=cfg.aux_loss_type, aux_beta=cfg.aux_beta,
                                   aux_confidence_weighting=cfg.aux_confidence_weighting,
@@ -472,17 +506,17 @@ def preflight_model(args, variant, bundle):
     if not torch.isfinite(loss) or not gradients or not all(torch.isfinite(g).all() for g in gradients):
         raise ValueError('Nonfinite loss/gradient in preflight')
     result = {
-        'variant': variant, 'input_shape': list(x.shape), 'output_shape': list(prediction.shape),
+        'variant': variant, 'model_arch': cfg.model_arch, 'input_shape': list(x.shape), 'output_shape': list(prediction.shape),
         'dsk_layout': cfg.dsk_layout, 'sk_residual': cfg.sk_residual,
         'decoder_type': cfg.decoder_type,
-        'decoder_hidden_dim': cfg.decoder_hidden_dim if cfg.decoder_type in ('wide_ln', 'wide_ln_v8') else 32,
+        'decoder_hidden_dim': cfg.decoder_hidden_dim if cfg.decoder_type in ('wide_ln', 'wide_ln_v8') else (None if cfg.decoder_type == 'sota_native' else 32),
         'decoder_activation': cfg.decoder_activation, 'decoder_negative_slope': cfg.decoder_negative_slope,
         'temporal_block': cfg.temporal_block, 'frame_level_train': cfg.frame_level_train,
         'primary_loss': cfg.primary_loss, 'primary_conf_floor': cfg.primary_conf_floor,
         'aux_loss_type': cfg.aux_loss_type, 'aux_beta': cfg.aux_beta, 'aux_confidence_weighting': cfg.aux_confidence_weighting,
         'lambdas': {'bone': cfg.lambda_bone, 'smooth': cfg.lambda_smooth, 'sym': cfg.lambda_sym, 'rel': cfg.lambda_rel},
         'loss': float(loss.detach()), 'components': {k: float(v.detach()) for k, v in parts.items()},
-        'grad_balance_at_pred': grad_balance, 'decoder_health': tracker.summary(),
+        'grad_balance_at_pred': grad_balance, 'decoder_health': decoder_health,
         'params': param_counts['registered_params'], **param_counts,
         'backward': 'pass', 'optimizer_steps': 0,
         'aux_scale_checked': 1. if kinematic else 0., 'frame_source': 'train only',
@@ -507,7 +541,8 @@ def compare(suite):
             metrics = json.loads((path/(split+'_metrics.json')).read_text(encoding='utf-8'))
             flat_metrics = {}
             for k, v in metrics.items():
-                if k in ('best_epoch', 'best_score', 'evaluated_epoch', 'selection_policy', 'evaluation_split'):
+                if k in ('best_epoch', 'best_score', 'evaluated_epoch', 'selection_policy', 'evaluation_split',
+                         'model_arch', 'active_params', 'registered_params'):
                     continue
                 if k == 'att_wipose_test_split50' and isinstance(v, dict):
                     for sk in ('MPJPE_xy_px', 'PA_MPJPE_xy_px', 'PCK5', 'PCK10', 'PCK20', 'PCK50',
@@ -516,8 +551,10 @@ def compare(suite):
                             flat_metrics['split50_' + sk] = v[sk]
                 elif not isinstance(v, (dict, list)):
                     flat_metrics[k] = v
-            rows.append({'variant': variant, 'seed': seed, 'dataset': config['dataset'], 'evaluation_split': split,
+            rows.append({'variant': variant, 'model_arch': meta.get('model_arch', 'sthpe'), 'seed': seed, 'dataset': config['dataset'], 'evaluation_split': split,
                 'wipose_split': config.get('wipose_split', 'group_70_30'),
+                'active_params': metrics.get('active_params', meta.get('active_params')),
+                'registered_params': metrics.get('registered_params', meta.get('registered_params')),
                 'dsk_layout': meta.get('dsk_layout'), 'sk_residual': meta.get('sk_residual', False),
                 'decoder_type': meta.get('decoder_type'),
                 'decoder_activation': meta.get('decoder_activation'),
@@ -531,7 +568,7 @@ def compare(suite):
                 'train_windows': meta['train_samples'], 'frames_per_update': meta['frames_per_batch'],
                 **flat_metrics})
     metrics_keys = sorted({k for row in rows for k in row if any(k.startswith(s) for s in (
-        'MPJPE', 'PA_MPJPE', 'PCK', 'R.', 'L.', 'velocity', 'acceleration', 'decoder_fc1', 'pred_pose_std', 'split50_'))})
+        'MPJPE', 'PA_MPJPE', 'PCK', 'R.', 'L.', 'velocity', 'acceleration', 'decoder_fc1', 'pred_pose_std', 'split50_', 'eval_fps'))})
     summaries = []
     for variant in config['variants']:
         selected = [r for r in rows if r['variant'] == variant]
@@ -579,7 +616,7 @@ def main(argv=None):
         stamp = datetime.now(timezone(timedelta(hours=7))).strftime('%Y%m%d_%H%M%S_%f')
         suite = args.output/f'{args.mode}_{args.dataset}_{args.stage}_{stamp}'
     if any(v not in VARIANTS[args.dataset] for v in args.variants) or len(set(args.variants)) != len(args.variants):
-        parser.error('Unknown or repeated variant; use --variants official_v8, compare_v8, ablation_v8, compare_v7, ablation_v7, or all')
+        parser.error('Unknown or repeated variant; use --variants official_v8, sota_wipose, sota_mmfi, sota_all, compare_v8, ablation_v8, compare_v7, ablation_v7, or all')
     if not args.seeds or len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         parser.error('Distinct nonnegative seeds required')
     if args.mode == 'pilot' and args.stage == 'final':

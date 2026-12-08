@@ -9,12 +9,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from model import STHPE
+from model import STHPE, build_model
 from utils.losses import KinematicPoseLoss
 from utils.metrics import PoseMetrics
 from utils.runtime import atomic_json,atomic_save,rng_state,restore_rng,replace_with_retry
 from utils.data_loading import OrderedSampler,make_loader
-from utils.trainability import TemporalMonitor,DecoderHealthTracker
+from utils.trainability import TemporalMonitor,DecoderHealthTracker,supports_decoder_health,count_active_parameters
 
 
 SCENARIOS = {
@@ -54,7 +54,7 @@ def evaluate(model,dataset,device,name,target_format,batch_size,coordinate_unit=
     xy_count = 0
     xy_mean = np.zeros(model.joints * 2, dtype=np.float64)
     xy_m2 = np.zeros(model.joints * 2, dtype=np.float64)
-    tracker = DecoderHealthTracker(model.backbone.regression) if track_decoder_health else None
+    tracker = DecoderHealthTracker(model.backbone.regression) if (track_decoder_health and supports_decoder_health(model)) else None
     with torch.inference_mode():
         if tracker is not None:
             tracker.__enter__()
@@ -90,6 +90,7 @@ def evaluate(model,dataset,device,name,target_format,batch_size,coordinate_unit=
     result = metrics.result()
     if tracker is not None:
         result.update(tracker.summary())
+    if track_decoder_health:
         unit_suffix = 'px' if coordinate_unit == 'scaled_pixel' else 'mm'
         if xy_count > 0:
             var = np.maximum(xy_m2 / xy_count, 0.0)
@@ -134,7 +135,7 @@ def evaluate_full_coverage(model, full_split, device, name, target_format, eval_
     pred_cnt = np.zeros((n_total,), dtype=np.int64)
     first_gt = full_split[0]['output'].float().numpy()
     targets = np.zeros((n_total, *first_gt.shape), dtype=np.float32)
-    tracker = DecoderHealthTracker(model.backbone.regression) if track_decoder_health else None
+    tracker = DecoderHealthTracker(model.backbone.regression) if (track_decoder_health and supports_decoder_health(model)) else None
 
     use_windows = bool(model.use_tcn and model.temporal_axis == 'pose')
     frame_batch_size = max(1, int(eval_batch_size) * max(int(window), 1))
@@ -243,6 +244,7 @@ def evaluate_full_coverage(model, full_split, device, name, target_format, eval_
     result['evaluated_frames'] = int(n_total)
     if tracker is not None:
         result.update(tracker.summary())
+    if track_decoder_health:
         unit_suffix = 'px' if coordinate_unit == 'scaled_pixel' else 'mm'
         xy = preds[..., :2].astype(np.float64).reshape(-1, model.joints * 2)
         result[f'pred_pose_std_{unit_suffix}'] = float(xy.std(axis=0).mean() * 1000.0) if len(xy) else None
@@ -298,6 +300,7 @@ def fit(args,name,scenario,bundle,out):
         raise ValueError('trainability_every and lr_warmup_epochs must be nonnegative')
     if csi_aug not in ('off', 'mild'):
         raise ValueError(f'Unsupported csi_aug mode: {csi_aug}')
+    model_arch = getattr(args,'model_arch',None) or 'sthpe'
     model_options = {key:getattr(args,key,default) for key,default in (
         ('dsk_layout','legacy'),('pooling_mode','auto'),('temporal_block','legacy'),
         ('decoder_activation','relu'),('decoder_negative_slope',0.1),
@@ -377,6 +380,8 @@ def fit(args,name,scenario,bundle,out):
         'trainability_every':trainability_every,
         'full_proposal_version':getattr(args,'full_proposal_version',None),
     }
+    if model_arch != 'sthpe':
+        contract['model_arch'] = model_arch
     if args.resume:
         checkpoint = torch.load(args.resume,map_location='cpu',weights_only=True)
         if checkpoint.get('format_version') != 2 or checkpoint.get('contract') != contract:
@@ -403,14 +408,21 @@ def fit(args,name,scenario,bundle,out):
         print(f'Preflight PASS: train={len(train_dataset)} val={metadata["val_samples"]} test={len(bundle.test)} frames/batch={args.batch_size*effective_window}',flush=True)
         return 'preflight_pass'
     seed_all(args.seed,args.deterministic)
-    model = STHPE(name,use_tcn=use_tcn,direct_3d=direct_3d,temporal_axis=temporal_axis,**model_options).to(device)
+    model = build_model(name,use_tcn=use_tcn,direct_3d=direct_3d,temporal_axis=temporal_axis,
+                        model_arch=model_arch,**model_options).to(device)
+    probe_x = torch.stack([train_dataset[0]['input_wifi-csi'], train_dataset[min(1, len(train_dataset)-1)]['input_wifi-csi']]).float().to(device)
+    param_counts = count_active_parameters(model, probe_x)
+    del probe_x
+    metadata['model_arch'] = model_arch
+    metadata.update(param_counts)
     extra_temporal = {}
+    reg_mod = getattr(model.backbone, 'regression', None)
     for ename, attr in (('attn', 'temporal_attn'), ('refiner', 'temporal_refiner'), ('skeleton_head', 'skeleton_head')):
-        mod = getattr(model.backbone.regression, attr, None)
+        mod = getattr(reg_mod, attr, None)
         if mod is not None:
             extra_temporal[ename] = mod
     monitor = TemporalMonitor(model.tcn,out/'trainability.jsonl',trainability_every,
-                              decoder=model.backbone.regression if track_decoder_health else None,
+                              decoder=reg_mod if (track_decoder_health and supports_decoder_health(model)) else None,
                               extra_modules=extra_temporal or None)
     criterion = KinematicPoseLoss(name,args.lambda_bone,args.lambda_smooth,args.lambda_sym,
                                   args.warmup_epochs,args.symmetry_mode,
@@ -672,7 +684,7 @@ def fit(args,name,scenario,bundle,out):
             metrics = evaluate(model,bundle.val,device,name,bundle.target_format,args.eval_batch_size,
                                bundle.coordinate_unit,workers,metric_visibility,prediction_path,
                                track_decoder_health=track_decoder_health)
-        atomic_json(out/'validation_metrics.json',{**selected,'evaluation_split':'validation',**metrics})
+        atomic_json(out/'validation_metrics.json',{**selected,'evaluation_split':'validation','model_arch':model_arch,**param_counts,**metrics})
         print('VALIDATION '+json.dumps(metrics,allow_nan=False),flush=True)
         return 'complete'
     test_start = time.perf_counter()
@@ -689,8 +701,10 @@ def fit(args,name,scenario,bundle,out):
     else:
         metrics = evaluate(model,bundle.test,device,name,bundle.target_format,args.eval_batch_size,bundle.coordinate_unit,workers,metric_visibility,test_pred_path,track_decoder_health=track_decoder_health)
         test_count = len(bundle.test)
-    atomic_json(out/'test_timing.json',{'seconds':time.perf_counter()-test_start,'samples':test_count})
+    test_elapsed = time.perf_counter() - test_start
+    eval_fps = float(test_count / test_elapsed) if test_elapsed > 0 else None
+    atomic_json(out/'test_timing.json',{'seconds':test_elapsed,'samples':test_count,'eval_fps':eval_fps})
     metric_metadata = selected if selection_policy=='final' else {'best_epoch':cursor['best_epoch'],'selection_policy':selection_policy}
-    atomic_json(out/'test_metrics.json',{**metric_metadata,**metrics})
+    atomic_json(out/'test_metrics.json',{**metric_metadata,'model_arch':model_arch,**param_counts,'eval_fps':eval_fps,**metrics})
     print('TEST '+json.dumps(metrics,allow_nan=False),flush=True)
     return 'complete'
