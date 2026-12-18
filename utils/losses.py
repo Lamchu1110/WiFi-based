@@ -10,7 +10,7 @@ class KinematicPoseLoss(nn.Module):
                  lambda_sym=0.02, warmup_epochs=10, symmetry_mode="target",
                  aux_loss_type="l1_mse", aux_beta=0.05, aux_confidence_weighting=False,
                  lambda_rel=0.0, primary_loss="mse", primary_eps=1e-3,
-                 primary_conf_floor=1.0):
+                 primary_conf_floor=1.0, lambda_bvec=0.0):
         super().__init__()
         if dataset == "mmfi":
             bones = [(0,1),(1,2),(2,3),(0,4),(4,5),(5,6),(0,7),(7,8),
@@ -26,7 +26,7 @@ class KinematicPoseLoss(nn.Module):
             self.root_joint = 1  # Neck hub (high-confidence anatomical root)
         else:
             raise ValueError("dataset must be mmfi or wipose")
-        if not all(math.isfinite(v) and v >= 0 for v in (warmup_epochs, lambda_bone, lambda_smooth, lambda_sym, lambda_rel)):
+        if not all(math.isfinite(v) and v >= 0 for v in (warmup_epochs, lambda_bone, lambda_smooth, lambda_sym, lambda_rel, lambda_bvec)):
             raise ValueError("Weights and warmup_epochs must be nonnegative")
         if symmetry_mode not in ("target", "prior"):
             raise ValueError("symmetry_mode must be target or prior")
@@ -48,6 +48,7 @@ class KinematicPoseLoss(nn.Module):
         self.aux_beta = float(aux_beta)
         self.aux_confidence_weighting = bool(aux_confidence_weighting)
         self.lambda_rel = float(lambda_rel)
+        self.lambda_bvec = float(lambda_bvec)
         self.register_buffer("bones", torch.tensor(bones, dtype=torch.long))
         self.register_buffer("symmetric", torch.tensor(symmetric, dtype=torch.long))
         self.weights = (lambda_bone, lambda_smooth, lambda_sym)
@@ -154,6 +155,19 @@ class KinematicPoseLoss(nn.Module):
             else:
                 rel_err = F.smooth_l1_loss(rel_pred, rel_targ, beta=self.aux_beta, reduction="none")
             components["L_rel"] = self._weighted_mean(rel_err, w_rel)
+        if self.lambda_bvec > 0.0:
+            bvec_pred = pred[..., self.bones[:, 0], :] - pred[..., self.bones[:, 1], :]
+            bvec_targ = target[..., self.bones[:, 0], :] - target[..., self.bones[:, 1], :]
+            if self.aux_loss_type == "l1_mse":
+                bvec_err = (bvec_pred - bvec_targ).square()
+                w_bvec = w_bone.unsqueeze(-1) if w_bone is not None else None
+            elif self.aux_loss_type == "charbonnier":
+                bvec_err = torch.sqrt((bvec_pred - bvec_targ).square().sum(dim=-1) + eps2)
+                w_bvec = w_bone
+            else:
+                bvec_err = F.smooth_l1_loss(bvec_pred, bvec_targ, beta=self.aux_beta, reduction="none")
+                w_bvec = w_bone.unsqueeze(-1) if w_bone is not None else None
+            components["L_bvec"] = self._weighted_mean(bvec_err, w_bvec)
         # Epoch 0 is primary-only; ramp auxiliary terms to full strength by epoch warmup_epochs.
         scale = min(epoch / self.warmup_epochs, 1.0) if self.warmup_epochs else 1.0
         aux_total = (self.weights[0] * components["L_bone"]
@@ -161,5 +175,7 @@ class KinematicPoseLoss(nn.Module):
                      + self.weights[2] * components["L_sym"])
         if self.lambda_rel > 0.0:
             aux_total = aux_total + self.lambda_rel * components["L_rel"]
+        if self.lambda_bvec > 0.0:
+            aux_total = aux_total + self.lambda_bvec * components["L_bvec"]
         total = primary_val + scale * aux_total
         return (total, components) if return_components else total

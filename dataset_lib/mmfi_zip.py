@@ -58,7 +58,7 @@ class MMFiZipDataset(Dataset):
 
 
 def make_zip_dataset(path, config):
-    from .mmfi import decode_config
+    from .training_data import decode_mmfi_config as decode_config
     archive = zipfile.ZipFile(path)
     forms = decode_config(config)
     return (MMFiZipDataset(archive, forms["train_dataset"]["data_form"]),

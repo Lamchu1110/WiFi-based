@@ -12,8 +12,8 @@ from torch import nn
 from .HPE_no_denoiser import OriginalHPE
 from .HPE_Wipose import HPEWiPoseModel
 from .tcn_block import (
-    MultiScaleDilatedTCN, PoseMultiScaleTCNv7, PoseSubcarrierTCNv8,
-    ShortGatedTCN, ShortResidualTCN,
+    IntraFrameCSIAggregator, MultiScaleDilatedTCN, PoseMultiScaleTCNv7,
+    PoseSubcarrierTCNv8, ResidualDSKStage, ShortGatedTCN, ShortResidualTCN,
 )
 from .wide_decoder import WideStabilizedDecoder
 from .utils.SKNet import SKConv
@@ -26,7 +26,8 @@ class STHPE(nn.Module):
                  dsk_layout='legacy', pooling_mode='auto', temporal_block='legacy',
                  decoder_activation='relu', decoder_negative_slope=0.1,
                  decoder_type='legacy', decoder_hidden_dim=128, decoder_dropout=0.1,
-                 sk_residual=False):
+                 sk_residual=False, mmfi_stage3=False, temporal_dilations=None,
+                 skeleton_joint_dim=24, skeleton_num_layers=1):
         super().__init__()
         if dataset not in ("mmfi", "wipose"):
             raise ValueError("dataset must be mmfi or wipose")
@@ -38,6 +39,14 @@ class STHPE(nn.Module):
         self.temporal_axis = temporal_axis
         self.use_tcn = use_tcn
         self.sk_residual = bool(sk_residual)
+        self.mmfi_stage3 = bool(mmfi_stage3)
+        if self.mmfi_stage3 and dataset != "mmfi":
+            raise ValueError("mmfi_stage3 is only supported for dataset='mmfi'")
+        self.temporal_dilations = tuple(int(d) for d in (temporal_dilations if temporal_dilations is not None else (1, 2)))
+        if not self.temporal_dilations or min(self.temporal_dilations) < 1:
+            raise ValueError("temporal_dilations must contain positive integers")
+        self.skeleton_joint_dim = int(skeleton_joint_dim)
+        self.skeleton_num_layers = int(skeleton_num_layers)
         if dsk_layout not in ('legacy', 'corrected') or pooling_mode not in ('auto', 'standard', 'preserve_csi'):
             raise ValueError('Invalid DSK layout or pooling mode')
         if temporal_block not in ('legacy', 'short_gated', 'short_residual',
@@ -73,10 +82,20 @@ class STHPE(nn.Module):
             if isinstance(module, SKConv):
                 module.layout_mode = dsk_layout
 
+        # Optional Stage-3 aligned Residual DSKNet + Intra-Frame CSI Aggregator for MM-Fi 114x10 CSI
+        # (replaces shallow 2-stage 7168-dim flatten with deep 3-stage 3584-dim frequency-preserving map
+        # without editing upstream model/HPE_no_denoiser.py).
+        if self.mmfi_stage3:
+            self.mmfi_stage3_block = ResidualDSKStage(128, 256, dim1=28, M=3, groups=4, r=4)
+            self.mmfi_csi_agg = IntraFrameCSIAggregator(256)
+        else:
+            self.mmfi_stage3_block = None
+            self.mmfi_csi_agg = None
+
         coords = 3 if direct_3d else 2
         output_dim = self.joints * coords
         if decoder_type in ('wide_ln', 'wide_ln_v8'):
-            in_dim = self.backbone.regression.fc1.in_features
+            in_dim = (256 * 14) if self.mmfi_stage3 else self.backbone.regression.fc1.in_features
             is_v8_dec = (decoder_type == 'wide_ln_v8')
             use_refiner = bool(use_tcn and temporal_block in ('pose_multiscale_v7', 'pose_subcarrier_v8'))
             use_attn = bool(is_v8_dec and use_tcn and temporal_block == 'pose_subcarrier_v8')
@@ -92,9 +111,14 @@ class STHPE(nn.Module):
                 attention_heads=4,
                 skeleton_dataset=dataset if is_v8_dec else None,
                 skeleton_coords=coords,
-                skeleton_joint_dim=24,
+                skeleton_joint_dim=self.skeleton_joint_dim,
+                temporal_dilations=self.temporal_dilations,
+                attention_max_rel_pos=32 if self.mmfi_stage3 else 16,
+                skeleton_num_layers=self.skeleton_num_layers,
             )
         else:
+            if self.mmfi_stage3:
+                raise ValueError("mmfi_stage3 requires decoder_type='wide_ln' or 'wide_ln_v8'")
             # Only alter decoder activation for improved variants; original keeps ReLU untouched.
             # Activation swap adds 0 parameters and consumes 0 RNG draws, preserving identical init.
             if decoder_activation == 'leaky_relu':
@@ -105,7 +129,7 @@ class STHPE(nn.Module):
                 old = self.backbone.regression.fc3
                 self.backbone.regression.fc3 = nn.Linear(old.in_features, output_dim)
 
-        channels = 128 if dataset == "mmfi" else 256
+        channels = 256 if (dataset == "wipose" or self.mmfi_stage3) else 128
         # Keep backbone/decoder initialization identical across temporal ablations.
         if not use_tcn:
             self.tcn = nn.Identity()
@@ -114,8 +138,8 @@ class STHPE(nn.Module):
         elif temporal_block == 'short_residual':
             self.tcn = ShortResidualTCN(64)
         elif temporal_block == 'pose_subcarrier_v8':
-            mid = 128 if dataset == "wipose" else 64
-            self.tcn = PoseSubcarrierTCNv8(channels, mid_channels=mid, dilations=(1, 2),
+            mid = 128 if (dataset == "wipose" or self.mmfi_stage3) else 64
+            self.tcn = PoseSubcarrierTCNv8(channels, mid_channels=mid, dilations=self.temporal_dilations,
                                            zero_init_output=True, padding_mode='replicate')
         elif temporal_block == 'pose_multiscale_v7':
             self.tcn = PoseMultiScaleTCNv7(channels, mid_channels=128, dilations=(1, 2), zero_init_output=True)
@@ -155,6 +179,13 @@ class STHPE(nn.Module):
         x = self._run_skunit(self.backbone.skunit2, x)
         if self.dataset == "wipose":
             x = self._run_skunit(self.backbone.skunit3, pool(x, pool_size))
+        elif self.mmfi_stage3:
+            # Preserve all T=5 intra-frame CSI steps into Stage 3, aggregate via micro-Doppler attention,
+            # then halve frequency 28 -> 14 so PoseSubcarrierTCNv8 operates cleanly on [B, 256, 14, W].
+            x = pool(x, (2, 1))
+            x = self.mmfi_stage3_block(x)
+            x = self.mmfi_csi_agg(x)
+            x = pool(x, (2, 1))
         # Convolve measured CSI time or ordered pose time explicitly, then
         # broadcast only the learned correction to preserve decoder geometry.
         if self.use_tcn and self.temporal_axis == "pose":
@@ -174,7 +205,7 @@ class STHPE(nn.Module):
             x = x + (self.tcn(temporal) - temporal).unsqueeze(2)
         if keep_csi:
             x = torch.nn.functional.adaptive_avg_pool2d(x, (7, 1))
-        if self.dataset == "mmfi":
+        if self.dataset == "mmfi" and not self.mmfi_stage3:
             x = pool(x, (2, 2))
         if isinstance(self.backbone.regression, WideStabilizedDecoder):
             decoded = self.backbone.regression(x, sequence_shape=sequence_shape)

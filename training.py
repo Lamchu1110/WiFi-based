@@ -256,7 +256,8 @@ def evaluate_full_coverage(model, full_split, device, name, target_format, eval_
         sub_metrics.update(preds[idx], targets[idx], sub_conf)
         sub_res = sub_metrics.result()
         sub_res['evaluated_frames'] = int(len(idx))
-        result['att_wipose_test_split50'] = sub_res
+        split50_key = 'att_mmfi_test_split50' if name == 'mmfi' else 'att_wipose_test_split50'
+        result[split50_key] = sub_res
 
     return result
 
@@ -306,6 +307,17 @@ def fit(args,name,scenario,bundle,out):
         ('decoder_activation','relu'),('decoder_negative_slope',0.1),
         ('decoder_type','legacy'),('decoder_hidden_dim',128),('decoder_dropout',0.1),
         ('sk_residual',False))}
+    mmfi_ext_options = {}
+    if getattr(args, 'mmfi_stage3', False):
+        mmfi_ext_options['mmfi_stage3'] = True
+    if getattr(args, 'temporal_dilations', None) is not None:
+        td = tuple(int(d) for d in args.temporal_dilations)
+        if td != (1, 2):
+            mmfi_ext_options['temporal_dilations'] = td
+    if int(getattr(args, 'skeleton_joint_dim', 24) or 24) != 24:
+        mmfi_ext_options['skeleton_joint_dim'] = int(args.skeleton_joint_dim)
+    if int(getattr(args, 'skeleton_num_layers', 1) or 1) != 1:
+        mmfi_ext_options['skeleton_num_layers'] = int(args.skeleton_num_layers)
     primary_loss = getattr(args,'primary_loss',None) or 'mse'
     primary_eps = float(getattr(args,'primary_eps',None) or 1e-3)
     primary_conf_floor = float(1.0 if getattr(args,'primary_conf_floor',None) is None else args.primary_conf_floor)
@@ -313,6 +325,7 @@ def fit(args,name,scenario,bundle,out):
     aux_beta = float(getattr(args,'aux_beta',None) or 0.05)
     aux_confidence_weighting = bool(getattr(args,'aux_confidence_weighting',False))
     lambda_rel = float(getattr(args,'lambda_rel',None) or 0.0)
+    lambda_bvec = float(getattr(args,'lambda_bvec',None) or 0.0)
     track_decoder_health = bool(getattr(args,'track_decoder_health',False))
     frame_level_train = bool(getattr(args,'frame_level_train',False))
     eval_coverage = getattr(args,'eval_coverage',None) or 'window'
@@ -322,13 +335,13 @@ def fit(args,name,scenario,bundle,out):
     if parameter_check_every < 1:
         raise ValueError('parameter_check_every must be positive')
     workers = getattr(args,'workers',0)
-    if selection_policy not in ('validation','final','att_wipose_val50') or workers < 0:
+    if selection_policy not in ('validation','final','att_wipose_val50','att_mmfi_val50') or workers < 0:
         raise ValueError('Invalid checkpoint selection policy or workers')
     if selection_policy == 'validation' and bundle.val is None:
         raise ValueError('Validation checkpoint selection needs a validation set')
-    if selection_policy == 'att_wipose_val50':
+    if selection_policy in ('att_wipose_val50', 'att_mmfi_val50'):
         if getattr(bundle, 'att_wipose_split50', None) is None or getattr(bundle, 'full_splits', None) is None:
-            raise ValueError('att_wipose_val50 selection requires official WiPose split with full_splits')
+            raise ValueError(f'{selection_policy} selection requires split50 with full_splits')
     if getattr(args,'select_metric',None) is None:
         args.select_metric = 'MPJPE_xy_px' if bundle.coordinate_unit == 'scaled_pixel' else 'MPJPE_xy_mm'
     use_tcn,direct_3d,use_kinematic = SCENARIOS[scenario]
@@ -382,6 +395,10 @@ def fit(args,name,scenario,bundle,out):
     }
     if model_arch != 'sthpe':
         contract['model_arch'] = model_arch
+    if mmfi_ext_options:
+        contract.update({k: (list(v) if isinstance(v, tuple) else v) for k, v in mmfi_ext_options.items()})
+    if lambda_bvec > 0.0:
+        contract['lambda_bvec'] = lambda_bvec
     if args.resume:
         checkpoint = torch.load(args.resume,map_location='cpu',weights_only=True)
         if checkpoint.get('format_version') != 2 or checkpoint.get('contract') != contract:
@@ -409,13 +426,15 @@ def fit(args,name,scenario,bundle,out):
         return 'preflight_pass'
     seed_all(args.seed,args.deterministic)
     model = build_model(name,use_tcn=use_tcn,direct_3d=direct_3d,temporal_axis=temporal_axis,
-                        model_arch=model_arch,**model_options).to(device)
+                        model_arch=model_arch,**model_options,**mmfi_ext_options).to(device)
     probe_x = torch.stack([train_dataset[0]['input_wifi-csi'], train_dataset[min(1, len(train_dataset)-1)]['input_wifi-csi']]).float().to(device)
     param_counts = count_active_parameters(model, probe_x)
     del probe_x
     metadata['model_arch'] = model_arch
     metadata.update(param_counts)
     extra_temporal = {}
+    if getattr(model, 'mmfi_csi_agg', None) is not None:
+        extra_temporal['csi_agg'] = model.mmfi_csi_agg
     reg_mod = getattr(model.backbone, 'regression', None)
     for ename, attr in (('attn', 'temporal_attn'), ('refiner', 'temporal_refiner'), ('skeleton_head', 'skeleton_head')):
         mod = getattr(reg_mod, attr, None)
@@ -430,7 +449,8 @@ def fit(args,name,scenario,bundle,out):
                                   aux_confidence_weighting=aux_confidence_weighting,
                                   lambda_rel=lambda_rel,
                                   primary_loss=primary_loss,primary_eps=primary_eps,
-                                  primary_conf_floor=primary_conf_floor).to(device)
+                                  primary_conf_floor=primary_conf_floor,
+                                  lambda_bvec=lambda_bvec).to(device)
     if optimizer_name == 'adamw':
         optimizer = torch.optim.AdamW(model.parameters(),lr=args.lr,weight_decay=args.weight_decay)
     elif optimizer_name == 'sgd':
@@ -555,6 +575,8 @@ def fit(args,name,scenario,bundle,out):
                     parts = {'L_mse':loss,'L_bone':zero,'L_smooth':zero,'L_sym':zero}
                     if lambda_rel > 0.0:
                         parts['L_rel'] = zero
+                    if lambda_bvec > 0.0:
+                        parts['L_bvec'] = zero
                 if getattr(args,'full_proposal_version',None):
                     scale = min(epoch/args.warmup_epochs,1.) if args.warmup_epochs else 1.
                     scale = scale if use_kinematic else 0.
@@ -562,6 +584,8 @@ def fit(args,name,scenario,bundle,out):
                     aux_pairs = [('L_bone',args.lambda_bone),('L_smooth',args.lambda_smooth),('L_sym',args.lambda_sym)]
                     if 'L_rel' in parts:
                         aux_pairs.append(('L_rel',lambda_rel))
+                    if 'L_bvec' in parts:
+                        aux_pairs.append(('L_bvec',lambda_bvec))
                     for key,weight in aux_pairs:
                         parts['weighted_'+key] = scale*weight*parts[key]
                 if not torch.isfinite(loss):
@@ -608,7 +632,7 @@ def fit(args,name,scenario,bundle,out):
                     )
                 else:
                     metrics = evaluate(model,bundle.val,device,name,bundle.target_format,args.eval_batch_size,bundle.coordinate_unit,workers,metric_visibility,track_decoder_health=track_decoder_health)
-            elif selection_policy == 'att_wipose_val50':
+            elif selection_policy in ('att_wipose_val50', 'att_mmfi_val50'):
                 metrics = _evaluate_frame_subset(
                     model, full_splits['test'], split50['val_indices'], device, name, bundle.target_format,
                     max(32, args.eval_batch_size * max(bundle.window, 1)),
@@ -622,7 +646,7 @@ def fit(args,name,scenario,bundle,out):
                       **{key:value/cursor['samples'] for key,value in cursor['components'].items()},**metrics}
             if hasattr(model.tcn,'alpha'):
                 result['tcn_alpha'] = float(model.tcn.alpha.detach())
-            if selection_policy in ('validation', 'att_wipose_val50'):
+            if selection_policy in ('validation', 'att_wipose_val50', 'att_mmfi_val50'):
                 score = result.get(args.select_metric)
                 if score is None or not math.isfinite(score):
                     raise ValueError(f'Checkpoint selection metric unavailable: {args.select_metric}')
@@ -646,7 +670,7 @@ def fit(args,name,scenario,bundle,out):
             cursor.update(epoch=epoch+1,next_batch=0,loss_sum=0.0,samples=0,components={})
             checkpoint_start = time.perf_counter()
             save()
-            if selection_policy in ('validation', 'att_wipose_val50'):
+            if selection_policy in ('validation', 'att_wipose_val50', 'att_mmfi_val50'):
                 atomic_save(out/'best.pt',{'format_version':2,'contract':contract,'model':best_model,
                                          'best_epoch':cursor['best_epoch'],'best_score':cursor['best_score']})
             timing['checkpoint_seconds'] += time.perf_counter()-checkpoint_start

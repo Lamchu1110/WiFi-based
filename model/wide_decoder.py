@@ -31,16 +31,17 @@ class SkeletonCouplingHead(nn.Module):
     decoder begins from its exact linear fc3 prediction.
     """
     def __init__(self, embed_dim, dataset, coords=2, joint_dim=24, negative_slope=0.1,
-                 zero_init_output=True):
+                 zero_init_output=True, num_layers=1):
         super().__init__()
         if dataset not in _SKELETON_BONES:
             raise ValueError(f"Unsupported skeleton dataset: {dataset}")
-        if coords not in (2, 3) or joint_dim < 4:
-            raise ValueError("coords must be 2 or 3 and joint_dim >= 4")
+        if coords not in (2, 3) or joint_dim < 4 or int(num_layers) < 1:
+            raise ValueError("coords must be 2 or 3, joint_dim >= 4, and num_layers >= 1")
         joints, bones = _SKELETON_BONES[dataset]
         self.joints = int(joints)
         self.coords = int(coords)
         self.joint_dim = int(joint_dim)
+        self.num_layers = int(num_layers)
         adj = torch.eye(self.joints, dtype=torch.float32)
         for u, v in bones:
             adj[u, v] = 1.0
@@ -55,6 +56,14 @@ class SkeletonCouplingHead(nn.Module):
         self.gcn_linear = nn.Linear(self.joint_dim, self.joint_dim)
         self.norm2 = nn.LayerNorm(self.joint_dim)
         self.act2 = nn.LeakyReLU(negative_slope=float(negative_slope))
+        self.extra_gcn = nn.ModuleList([
+            nn.ModuleDict({
+                "linear": nn.Linear(self.joint_dim, self.joint_dim),
+                "norm": nn.LayerNorm(self.joint_dim),
+                "act": nn.LeakyReLU(negative_slope=float(negative_slope)),
+            })
+            for _ in range(self.num_layers - 1)
+        ])
         self.out_proj = nn.Linear(self.joint_dim, self.coords)
         if zero_init_output:
             nn.init.zeros_(self.out_proj.weight)
@@ -65,8 +74,15 @@ class SkeletonCouplingHead(nn.Module):
         h = self.joint_proj(x).reshape(batch, self.joints, self.joint_dim)
         h = self.act1(self.norm1(h))
         adj = self.base_adj + 0.5 * (self.delta_adj + self.delta_adj.transpose(0, 1))
-        h = torch.einsum("ij,njc->nic", adj, h)
-        h = self.act2(self.norm2(self.gcn_linear(h)))
+        if self.num_layers == 1:
+            # Preserve exact v8 WiPose single-hop behavior bit-for-bit.
+            h = torch.einsum("ij,njc->nic", adj, h)
+            h = self.act2(self.norm2(self.gcn_linear(h)))
+        else:
+            # Multi-hop residual anatomical message passing (prevents over-smoothing in 3D).
+            h = h + self.act2(self.norm2(self.gcn_linear(torch.einsum("ij,njc->nic", adj, h))))
+            for layer in self.extra_gcn:
+                h = h + layer["act"](layer["norm"](layer["linear"](torch.einsum("ij,njc->nic", adj, h))))
         return self.out_proj(h).reshape(batch, self.joints * self.coords)
 
 
@@ -83,7 +99,8 @@ class WideStabilizedDecoder(nn.Module):
     def __init__(self, input_dim, output_dim, hidden_dim=128, negative_slope=0.1,
                  dropout=0.1, use_temporal_refiner=False, temporal_padding_mode='zeros',
                  use_temporal_attention=False, attention_heads=4,
-                 skeleton_dataset=None, skeleton_coords=2, skeleton_joint_dim=24):
+                 skeleton_dataset=None, skeleton_coords=2, skeleton_joint_dim=24,
+                 temporal_dilations=(1, 2), attention_max_rel_pos=16, skeleton_num_layers=1):
         super().__init__()
         if input_dim < 1 or output_dim < 1 or hidden_dim < 1:
             raise ValueError("Decoder dimensions must be positive")
@@ -109,19 +126,21 @@ class WideStabilizedDecoder(nn.Module):
         # Created after fc1..fc3 so non-temporal and temporal ablations share identical fc1..fc3 init.
         self.temporal_attn = (
             TemporalSelfAttentionBlock(self.hidden_dim, num_heads=int(attention_heads),
+                                       max_rel_pos=int(attention_max_rel_pos),
                                        zero_init_output=True)
             if use_temporal_attention else None
         )
         self.temporal_refiner = (
             PoseEmbeddingRefiner(self.hidden_dim, mid_channels=max(16, self.hidden_dim // 2),
-                                 dilations=(1, 2), zero_init_output=True,
+                                 dilations=tuple(int(d) for d in temporal_dilations),
+                                 zero_init_output=True,
                                  padding_mode=temporal_padding_mode)
             if use_temporal_refiner else None
         )
         self.skeleton_head = (
             SkeletonCouplingHead(self.hidden_dim, skeleton_dataset, coords=int(skeleton_coords),
                                  joint_dim=int(skeleton_joint_dim), negative_slope=float(negative_slope),
-                                 zero_init_output=True)
+                                 zero_init_output=True, num_layers=int(skeleton_num_layers))
             if skeleton_dataset is not None else None
         )
 

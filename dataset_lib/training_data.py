@@ -26,6 +26,62 @@ def file_digest(path):
     return h.hexdigest()
 
 
+def decode_mmfi_config(config):
+    """Pure-NumPy equivalent of dataset_lib/mmfi.py:decode_config (zero cv2/libGL dependency)."""
+    all_subjects = [f'S{i:02d}' for i in range(1, 41)]
+    all_actions = [f'A{i:02d}' for i in range(1, 28)]
+    train_form, val_form = {}, {}
+    if config['protocol'] == 'protocol1':
+        actions = ['A02', 'A03', 'A04', 'A05', 'A13', 'A14', 'A17', 'A18', 'A19', 'A20', 'A21', 'A22', 'A23', 'A27']
+    elif config['protocol'] == 'protocol2':
+        actions = ['A01', 'A06', 'A07', 'A08', 'A09', 'A10', 'A11', 'A12', 'A15', 'A16', 'A24', 'A25', 'A26']
+    else:
+        actions = all_actions
+    split_mode = config['split_to_use']
+    if split_mode == 'random_split':
+        rs = config['random_split']['random_seed']
+        ratio = config['random_split']['ratio']
+        for action in actions:
+            np.random.seed(rs)
+            idx = np.random.permutation(len(all_subjects))
+            cut = int(np.floor(ratio * len(all_subjects)))
+            subjects_train = set(np.array(all_subjects)[idx[:cut]].tolist())
+            subjects_val = set(np.array(all_subjects)[idx[cut:]].tolist())
+            for subject in all_subjects:
+                if subject in subjects_train:
+                    train_form.setdefault(subject, []).append(action)
+                if subject in subjects_val:
+                    val_form.setdefault(subject, []).append(action)
+            rs += 1
+    elif split_mode == 'cross_scene_split':
+        subjects_train = [f'S{i:02d}' for i in range(1, 31)]
+        subjects_val = [f'S{i:02d}' for i in range(31, 41)]
+        for subject in subjects_train:
+            train_form[subject] = list(actions)
+        for subject in subjects_val:
+            val_form[subject] = list(actions)
+    elif split_mode == 'cross_subject_split':
+        subjects_train = config['cross_subject_split']['train_dataset']['subjects']
+        subjects_val = config['cross_subject_split']['val_dataset']['subjects']
+        for subject in subjects_train:
+            train_form[subject] = list(actions)
+        for subject in subjects_val:
+            val_form[subject] = list(actions)
+    else:
+        subjects_train = config['manual_split']['train_dataset']['subjects']
+        subjects_val = config['manual_split']['val_dataset']['subjects']
+        actions_train = config['manual_split']['train_dataset']['actions']
+        actions_val = config['manual_split']['val_dataset']['actions']
+        for subject in subjects_train:
+            train_form[subject] = list(actions_train)
+        for subject in subjects_val:
+            val_form[subject] = list(actions_val)
+    return {
+        'train_dataset': {'modality': config['modality'], 'split': 'training', 'data_form': train_form},
+        'val_dataset': {'modality': config['modality'], 'split': 'validation', 'data_form': val_form},
+    }
+
+
 @dataclass
 class Bundle:
     train: Dataset
@@ -139,13 +195,12 @@ class PoseWindows(Dataset):
 
 
 def mmfi_bundle(args):
-    from .mmfi import decode_config
     config = yaml.safe_load(args.config.read_text(encoding='utf-8'))
     if config['data_unit'] != 'frame' or config['modality'] != 'wifi-csi':
         raise ValueError('Expected frame/wifi-csi MM-Fi config')
     if not args.dataset_root and not args.dataset_zip:
         raise ValueError('Provide --dataset-root or --dataset-zip')
-    forms = decode_config(config)
+    forms = decode_mmfi_config(config)
     store = MMFiStore(args.dataset_root,args.dataset_zip)
     train = MMFiFrames(store,forms['train_dataset']['data_form'])
     heldout = MMFiFrames(store,forms['val_dataset']['data_form'])

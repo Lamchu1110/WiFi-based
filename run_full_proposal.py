@@ -71,30 +71,37 @@ VARIANTS = {
         'kinematic':            'xy_kinematic',
     },
     'mmfi': {
-        'original':       'baseline',
-        'basic_cnn':      'xyz',
-        'metafi_pp':      'xyz',
-        'perunet':        'xyz',
-        'sknet_trans':    'xyz',
-        'dt_pose':        'xyz',
-        'v8_dsk_dec':     'xyz',
-        'v8_mse':         'xyz_tcn',
-        'v8_kinematic':   'xyz_kinematic',
-        'v8_full':        'full',
-        'v7_dsk_dec':     'xyz',
-        'v7_tcn':         'xyz_tcn',
-        'v7_kinematic':   'xyz_kinematic',
-        'v7_full':        'full',
-        'full':           'full',
-        'xyz':            'xyz',
-        'full_v6':        'full',
-        'full_v5':        'full',
-        'decoder_fix':    'full',
-        'loss_fix':       'full',
-        'loss_scaled10x': 'full',
-        'full_scaled10x': 'full',
-        'pose_tcn':       'xyz_tcn',
-        'kinematic':      'xyz_kinematic',
+        'original':             'baseline',
+        'original_paper_exact': 'baseline',
+        'original_fair_64':     'baseline',
+        'original_xyz_fair_64': 'xyz',
+        'basic_cnn':            'xyz',
+        'metafi_pp':            'xyz',
+        'perunet':              'xyz',
+        'sknet_trans':          'xyz',
+        'dt_pose':              'xyz',
+        'mmfi_dsk_dec':         'xyz',
+        'mmfi_mse':             'xyz_tcn',
+        'mmfi_kinematic':       'xyz_kinematic',
+        'mmfi_full':            'full',
+        'v8_dsk_dec':           'xyz',
+        'v8_mse':               'xyz_tcn',
+        'v8_kinematic':         'xyz_kinematic',
+        'v8_full':              'full',
+        'v7_dsk_dec':           'xyz',
+        'v7_tcn':               'xyz_tcn',
+        'v7_kinematic':         'xyz_kinematic',
+        'v7_full':              'full',
+        'full':                 'full',
+        'xyz':                  'xyz',
+        'full_v6':              'full',
+        'full_v5':              'full',
+        'decoder_fix':          'full',
+        'loss_fix':             'full',
+        'loss_scaled10x':       'full',
+        'full_scaled10x':       'full',
+        'pose_tcn':             'xyz_tcn',
+        'kinematic':            'xyz_kinematic',
     },
 }
 VARIANT_PRESETS = {
@@ -112,28 +119,34 @@ VARIANT_PRESETS = {
         'all_full':    ['original', 'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full', 'full_v6', 'full_v5'],
     },
     'mmfi': {
-        'sota_mmfi':   ['basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose'],
-        'sota_all':    ['original', 'basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose', 'v8_mse', 'v8_full'],
-        'compare_v8':  ['original', 'v8_full'],
-        'ablation_v8': ['original', 'v8_dsk_dec', 'v8_mse', 'v8_kinematic', 'v8_full'],
-        'compare_v7':  ['original', 'v7_full'],
-        'ablation_v7': ['original', 'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full'],
-        'ablation_v6': ['decoder_fix', 'loss_fix', 'full_v6'],
-        'compare_v6':  ['original', 'xyz', 'decoder_fix', 'loss_fix', 'full_v6'],
-        'all':         ['original', 'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full'],
-        'all_full':    ['original', 'xyz', 'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full', 'full_v6', 'full_v5'],
+        'official_mmfi': ['original_paper_exact', 'original_xyz_fair_64', 'mmfi_mse', 'mmfi_full'],
+        'compare_mmfi':  ['original_xyz_fair_64', 'mmfi_full'],
+        'ablation_mmfi': ['original_xyz_fair_64', 'mmfi_dsk_dec', 'mmfi_mse', 'mmfi_kinematic', 'mmfi_full'],
+        'sota_mmfi':     ['basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose'],
+        'sota_all':      ['original_paper_exact', 'original_xyz_fair_64', 'basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose', 'mmfi_mse', 'mmfi_full'],
+        'compare_v8':    ['original', 'v8_full'],
+        'ablation_v8':   ['original', 'v8_dsk_dec', 'v8_mse', 'v8_kinematic', 'v8_full'],
+        'compare_v7':    ['original', 'v7_full'],
+        'ablation_v7':   ['original', 'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full'],
+        'ablation_v6':   ['decoder_fix', 'loss_fix', 'full_v6'],
+        'compare_v6':    ['original', 'xyz', 'decoder_fix', 'loss_fix', 'full_v6'],
+        'all':           ['original', 'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full'],
+        'all_full':      ['original', 'xyz', 'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full', 'full_v6', 'full_v5'],
     },
 }
+# MM-Fi tailored ST-DSKPose variants (3-stage Residual DSK + Intra-Frame CSI Agg + W=16 Subcarrier TCN d=(1,2,4) +
+# Wide 256 Decoder + Pre-LN Attn + Refiner + 2-Layer Residual Skeleton GCN + 3D Directed Bone-Vector Loss).
+MMFI_TAILORED_VARIANTS = {'mmfi_dsk_dec', 'mmfi_mse', 'mmfi_kinematic', 'mmfi_full'}
 # v8 architectural variants (Corrected Residual DSK + WideStabilizedDecoder v8 + PoseSubcarrierTCNv8 + Attn + SkeletonGCN).
 V8_VARIANTS = {'v8_dsk_dec', 'v8_mse', 'v8_kinematic', 'v8_full'}
-# Frame-level home-turf WiPose baselines (64 independent shuffled frames matching att_wipose.py).
-FRAME_BASELINE_VARIANTS = {'original_paper_exact', 'original_fair_64'}
-# Contemporary SOTA WiFi-HPE frame-level baselines (same fair 64-frame recipe as original_fair_64).
+# Frame-level home-turf baselines (independent shuffled frames matching upstream att_wipose.py / main.py).
+FRAME_BASELINE_VARIANTS = {'original_paper_exact', 'original_fair_64', 'original_xyz_fair_64'}
+# Contemporary SOTA WiFi-HPE frame-level baselines (same fair 64-frame recipe as original_fair_64 / original_xyz_fair_64).
 SOTA_VARIANTS = set(SOTA_ARCHS)
 # v7 architectural variants (corrected DSK + WideStabilizedDecoder + v7 temporal modules).
 V7_VARIANTS = {'v7_dsk_dec', 'v7_tcn', 'v7_kinematic', 'v7_full', 'full'}
 # Legacy variants keeping exact original ReLU decoder.
-RELU_DECODER_VARIANTS = {'original', 'original_paper_exact', 'original_fair_64', 'xyz', 'full_v5', 'loss_fix', 'loss_scaled10x'}
+RELU_DECODER_VARIANTS = {'original', 'original_paper_exact', 'original_fair_64', 'original_xyz_fair_64', 'xyz', 'full_v5', 'loss_fix', 'loss_scaled10x'}
 # Legacy v5/v6 loss controls.
 V5_LOSS_VARIANTS = {'full_v5', 'decoder_fix'}
 SCALED10X_LOSS_VARIANTS = {'loss_scaled10x', 'full_scaled10x'}
@@ -141,6 +154,32 @@ V6_LOSS_VARIANTS = {'full_v6', 'loss_fix', 'kinematic'}
 PATH_KEYS = ('dataset_root','dataset_zip','config','sequence_manifest','cache_dir','output','resume_suite')
 
 RECIPES = {
+    'mmfi': {
+        'optimizer': 'adamw',
+        'lr': 0.001,
+        'momentum': 0.9,
+        'weight_decay': 1e-4,
+        'schedule': 'warmup_cosine',
+        'lr_warmup_epochs': 5,
+        'epochs_train': 60,
+        'window': 16,
+        'batch_size': 4,
+        'eval_batch_size': 4,
+        'grad_clip': 1.0,
+        'warmup_epochs': 5,
+        'primary_loss': 'charbonnier_mpjpe',
+        'primary_eps': 1e-3,
+        'primary_conf_floor': 1.0,
+        'aux_loss_type': 'charbonnier',
+        'lambda_bone': 0.04,
+        'lambda_bvec': 0.08,
+        'lambda_smooth': 0.08,
+        'lambda_sym': 0.015,
+        'lambda_rel': 0.12,
+        'decoder_hidden_dim': 256,
+        'train_window_sampling': 'random_offset',
+        'eval_coverage': 'full',
+    },
     'v8': {
         'optimizer': 'adamw',
         'lr': 0.001,
@@ -149,7 +188,9 @@ RECIPES = {
         'schedule': 'warmup_cosine',
         'lr_warmup_epochs': 5,
         'epochs_train': 60,
+        'window': 8,
         'batch_size': 8,
+        'eval_batch_size': 8,
         'grad_clip': 1.0,
         'warmup_epochs': 5,
         'primary_loss': 'charbonnier_mpjpe',
@@ -157,6 +198,7 @@ RECIPES = {
         'primary_conf_floor': 0.30,
         'aux_loss_type': 'charbonnier',
         'lambda_bone': 0.04,
+        'lambda_bvec': 0.0,
         'lambda_smooth': 0.08,
         'lambda_sym': 0.015,
         'lambda_rel': 0.12,
@@ -172,7 +214,9 @@ RECIPES = {
         'schedule': 'warmup_cosine',
         'lr_warmup_epochs': 5,
         'epochs_train': 60,
+        'window': 8,
         'batch_size': 8,
+        'eval_batch_size': 8,
         'grad_clip': 1.0,
         'warmup_epochs': 5,
         'primary_loss': 'mse',
@@ -180,6 +224,7 @@ RECIPES = {
         'primary_conf_floor': 1.0,
         'aux_loss_type': 'smooth_l1',
         'lambda_bone': 0.02,
+        'lambda_bvec': 0.0,
         'lambda_smooth': 0.04,
         'lambda_sym': 0.005,
         'lambda_rel': 0.02,
@@ -195,7 +240,9 @@ RECIPES = {
         'schedule': 'constant',
         'lr_warmup_epochs': 0,
         'epochs_train': 50,
+        'window': 8,
         'batch_size': 4,
+        'eval_batch_size': 8,
         'grad_clip': 0.0,
         'warmup_epochs': 10,
         'primary_loss': 'mse',
@@ -203,6 +250,7 @@ RECIPES = {
         'primary_conf_floor': 1.0,
         'aux_loss_type': 'smooth_l1',
         'lambda_bone': 0.02,
+        'lambda_bvec': 0.0,
         'lambda_smooth': 0.02,
         'lambda_sym': 0.005,
         'lambda_rel': 0.0,
@@ -215,8 +263,8 @@ RECIPES = {
 
 def make_parser():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--recipe', choices=['v8', 'v7', 'v6_sgd'], default='v7',
-                   help='Unified training recipe applied identically to original and proposed variants (default: v7; use v8 for official benchmark)')
+    p.add_argument('--recipe', choices=['mmfi', 'v8', 'v7', 'v6_sgd'], default='v7',
+                   help='Unified training recipe (v8 for WiPose official; mmfi for MM-Fi 3D official; v7 default)')
     p.add_argument('--dataset', choices=['wipose', 'mmfi'], default='wipose')
     p.add_argument('--wipose-split', choices=['group_70_30', 'official'], default='group_70_30',
                    help='WiPose split: group_70_30 (v5-v7 70/30 groups) or official (exact Train/ 80% vs Test/ 20% folders)')
@@ -238,12 +286,12 @@ def make_parser():
     p.add_argument('--mode', choices=['preflight', 'pilot', 'train'], default='preflight')
     p.add_argument('--stage', choices=['develop', 'final'], default='develop')
     p.add_argument('--variants', nargs='+', default=['original', 'v7_full'],
-                   help='Presets: official_v8, sota_wipose, sota_mmfi, sota_all, compare_v8, ablation_v8, compare_v7, ablation_v7, compare_v6, ablation_v6, all')
+                   help='Presets: official_mmfi, official_v8, sota_wipose, sota_mmfi, sota_all, compare_mmfi, ablation_mmfi, compare_v8, ablation_v8, compare_v7, ablation_v7, compare_v6, ablation_v6, all')
     p.add_argument('--seeds', nargs='+', type=int, default=None, help='Default train: 0 1 2; pilot/preflight: 0')
-    p.add_argument('--epochs', type=int, default=None, help='Default from recipe (v8/v7: 60, v6_sgd: 50); pilot: 2')
-    p.add_argument('--window', type=int, default=8)
-    p.add_argument('--batch-size', type=int, default=None, help='WINDOWS per update (v8/v7 default 8 -> 64 frames; v6_sgd default 4 -> 32 frames)')
-    p.add_argument('--eval-batch-size', type=int, default=8)
+    p.add_argument('--epochs', type=int, default=None, help='Default from recipe (mmfi/v8/v7: 60, v6_sgd: 50); pilot: 2')
+    p.add_argument('--window', type=int, default=None, help='Ordered pose window length W (default from recipe: mmfi=16, v8/v7=8)')
+    p.add_argument('--batch-size', type=int, default=None, help='WINDOWS per update (mmfi: 4x16=64f; v8/v7: 8x8=64f; v6_sgd: 4x8=32f)')
+    p.add_argument('--eval-batch-size', type=int, default=None)
     p.add_argument('--split-seed', type=int, default=41)
     p.add_argument('--validation-seed', type=int, default=17)
     p.add_argument('--validation-fraction', type=float, default=.1)
@@ -272,6 +320,8 @@ def make_parser():
                    help='Disable clamped [0,1] confidence weighting on WiPose auxiliary terms')
     p.add_argument('--warmup-epochs', type=int, default=None)
     p.add_argument('--lambda-bone', type=float, default=None)
+    p.add_argument('--lambda-bvec', type=float, default=None,
+                   help='Weight for 3D/2D directed bone-vector loss L_bvec (mmfi recipe default: 0.08; others: 0.0)')
     p.add_argument('--lambda-smooth', type=float, default=None)
     p.add_argument('--lambda-sym', type=float, default=None)
     p.add_argument('--lambda-rel', type=float, default=None)
@@ -300,9 +350,9 @@ def apply_recipe(args):
     """Fill unspecified hyperparameters from the selected recipe (explicit CLI flags always win)."""
     rec = RECIPES[args.recipe]
     for key in ('optimizer', 'lr', 'momentum', 'weight_decay', 'schedule', 'lr_warmup_epochs',
-                'batch_size', 'grad_clip', 'warmup_epochs',
+                'window', 'batch_size', 'eval_batch_size', 'grad_clip', 'warmup_epochs',
                 'primary_loss', 'primary_eps', 'primary_conf_floor', 'aux_loss_type',
-                'lambda_bone', 'lambda_smooth', 'lambda_sym', 'lambda_rel',
+                'lambda_bone', 'lambda_bvec', 'lambda_smooth', 'lambda_sym', 'lambda_rel',
                 'decoder_hidden_dim', 'train_window_sampling', 'eval_coverage'):
         if getattr(args, key, None) is None:
             setattr(args, key, rec[key])
@@ -320,10 +370,16 @@ def settings(args, variant, seed, resume=None):
     unit = 'px' if args.dataset == 'wipose' else 'mm'
     scenario = VARIANTS[args.dataset][variant]
     use_tcn, _, kinematic = SCENARIOS[scenario]
+    is_mmfi_tailored = variant in MMFI_TAILORED_VARIANTS
     is_v8 = variant in V8_VARIANTS
     is_v7 = variant in V7_VARIANTS
     is_frame_baseline = variant in FRAME_BASELINE_VARIANTS
     is_sota = variant in SOTA_VARIANTS
+
+    mmfi_stage3 = False
+    temporal_dilations = None
+    skeleton_joint_dim = 24
+    skeleton_num_layers = 1
 
     if is_sota:
         model_arch = variant
@@ -332,6 +388,17 @@ def settings(args, variant, seed, resume=None):
         decoder_type = 'sota_native'
         decoder_activation = 'native'
         temporal_block = 'none'
+    elif is_mmfi_tailored:
+        model_arch = 'sthpe'
+        dsk_layout = 'corrected'
+        sk_residual = True
+        mmfi_stage3 = True
+        temporal_dilations = (1, 2, 4) if args.window >= 12 else (1, 2)
+        skeleton_joint_dim = 32
+        skeleton_num_layers = 2
+        decoder_type = 'wide_ln_v8'
+        decoder_activation = 'leaky_relu'
+        temporal_block = 'pose_subcarrier_v8' if use_tcn else 'legacy'
     elif is_v8:
         model_arch = 'sthpe'
         dsk_layout = 'corrected'
@@ -357,6 +424,7 @@ def settings(args, variant, seed, resume=None):
     primary_loss = 'mse'
     primary_eps = args.primary_eps
     primary_conf_floor = 1.0
+    lbvec = 0.0
     if not kinematic:
         aux_loss_type = 'l1_mse'
         aux_beta = args.aux_beta
@@ -377,14 +445,15 @@ def settings(args, variant, seed, resume=None):
         aux_beta = args.aux_beta
         aux_conf = (not args.no_aux_confidence_weighting) and (args.dataset == 'wipose')
         lb, ls, lsym, lrel = 0.02, 0.02, 0.005, 0.0
-    elif is_v8:
+    elif is_mmfi_tailored or is_v8:
         primary_loss = args.primary_loss
         primary_conf_floor = args.primary_conf_floor if args.dataset == 'wipose' else 1.0
         aux_loss_type = args.aux_loss_type
         aux_beta = args.aux_beta
         aux_conf = (not args.no_aux_confidence_weighting) and (args.dataset == 'wipose')
         lb, ls, lsym, lrel = args.lambda_bone, args.lambda_smooth, args.lambda_sym, args.lambda_rel
-    elif is_v7 and args.recipe == 'v8':
+        lbvec = (getattr(args, 'lambda_bvec', 0.0) or 0.0) if is_mmfi_tailored else 0.0
+    elif is_v7 and args.recipe in ('v8', 'mmfi'):
         aux_loss_type = 'smooth_l1'
         aux_beta = args.aux_beta
         aux_conf = (not args.no_aux_confidence_weighting) and (args.dataset == 'wipose')
@@ -397,28 +466,52 @@ def settings(args, variant, seed, resume=None):
 
     overrides = {}
     if variant == 'original_paper_exact':
-        # Verbatim att_wipose.py training contract on WiPose Train/ -> Test/.
-        frame_bs = args.batch_size * args.window
-        overrides = {
-            'frame_level_train': True,
-            'batch_size': frame_bs,
-            'optimizer': 'adamw',
-            'lr': 0.001,
-            'weight_decay': 0.01,
-            'schedule': 'upstream_wipose_raw',
-            'lr_warmup_epochs': 0,
-            'grad_clip': 0.0,
-            'csi_aug': 'off',
-            'legacy_objective': True,
-            'objective_mode': None,
-            'temporal_axis': 'csi',
-            'select_metric': 'PCK20',
-            'select_mode': 'max',
-            'selection_policy': ('att_wipose_val50'
-                                 if (args.stage == 'final' and getattr(args, 'wipose_split', 'group_70_30') == 'official')
-                                 else 'validation'),
-        }
-    elif variant == 'original_fair_64' or is_sota:
+        if args.dataset == 'mmfi':
+            # Verbatim HPE-Li main.py training contract on MM-Fi:
+            # OriginalHPE (2D XY), SGD(lr=0.001, momentum=0), bs=16, drop_last=True,
+            # MSE(Z * predXY, Z * gtXY) / 32, upstream LambdaLR, val50 best PCK@20 selection.
+            overrides = {
+                'frame_level_train': True,
+                'batch_size': 16,
+                'keep_last_batch': False,
+                'optimizer': 'sgd',
+                'lr': 0.001,
+                'momentum': 0.0,
+                'weight_decay': 0.0,
+                'schedule': 'upstream_wipose_raw',
+                'lr_warmup_epochs': 0,
+                'grad_clip': 0.0,
+                'csi_aug': 'off',
+                'legacy_objective': True,
+                'objective_mode': None,
+                'temporal_axis': 'csi',
+                'select_metric': 'PCK20',
+                'select_mode': 'max',
+                'selection_policy': ('att_mmfi_val50' if args.stage == 'final' else 'validation'),
+            }
+        else:
+            # Verbatim att_wipose.py training contract on WiPose Train/ -> Test/.
+            frame_bs = args.batch_size * args.window
+            overrides = {
+                'frame_level_train': True,
+                'batch_size': frame_bs,
+                'optimizer': 'adamw',
+                'lr': 0.001,
+                'weight_decay': 0.01,
+                'schedule': 'upstream_wipose_raw',
+                'lr_warmup_epochs': 0,
+                'grad_clip': 0.0,
+                'csi_aug': 'off',
+                'legacy_objective': True,
+                'objective_mode': None,
+                'temporal_axis': 'csi',
+                'select_metric': 'PCK20',
+                'select_mode': 'max',
+                'selection_policy': ('att_wipose_val50'
+                                     if (args.stage == 'final' and getattr(args, 'wipose_split', 'group_70_30') == 'official')
+                                     else 'validation'),
+            }
+    elif variant in ('original_fair_64', 'original_xyz_fair_64') or is_sota:
         # Fair frame-level baseline contract: 64 independent shuffled frames + clean warmup_cosine recipe.
         frame_bs = args.batch_size * args.window
         overrides = {
@@ -426,6 +519,9 @@ def settings(args, variant, seed, resume=None):
             'batch_size': frame_bs,
             'temporal_axis': 'csi',
         }
+        if args.dataset == 'mmfi':
+            # Prevent rare size-1 trailing batch BatchNorm crash if zero-byte MM-Fi frames exist.
+            overrides['keep_last_batch'] = False
 
     cfg = {
         **vars(args),
@@ -433,6 +529,8 @@ def settings(args, variant, seed, resume=None):
         'objective_mode': 'paper_mse', 'metric_visibility': 'all', 'keep_last_batch': True,
         'frame_level_train': False,
         'temporal_axis': 'pose', 'dsk_layout': dsk_layout, 'sk_residual': sk_residual,
+        'mmfi_stage3': mmfi_stage3, 'temporal_dilations': temporal_dilations,
+        'skeleton_joint_dim': skeleton_joint_dim, 'skeleton_num_layers': skeleton_num_layers,
         'pooling_mode': 'standard', 'temporal_block': temporal_block,
         'decoder_type': decoder_type, 'decoder_hidden_dim': args.decoder_hidden_dim,
         'decoder_dropout': args.decoder_dropout,
@@ -445,7 +543,7 @@ def settings(args, variant, seed, resume=None):
         'selection_policy': 'final' if args.stage == 'final' else 'validation',
         'evaluate_test': args.stage == 'final', 'save_predictions': True, 'preflight_only': False,
         # Explicitly inactive in non-kinematic variants: serialized configs reflect actual losses.
-        'lambda_bone': lb, 'lambda_smooth': ls, 'lambda_sym': lsym, 'lambda_rel': lrel,
+        'lambda_bone': lb, 'lambda_bvec': lbvec, 'lambda_smooth': ls, 'lambda_sym': lsym, 'lambda_rel': lrel,
     }
     cfg.update(overrides)
     return SimpleNamespace(**cfg)
@@ -461,7 +559,10 @@ def preflight_model(args, variant, bundle):
                         temporal_block=cfg.temporal_block,
                         decoder_activation=cfg.decoder_activation, decoder_negative_slope=cfg.decoder_negative_slope,
                         decoder_type=cfg.decoder_type, decoder_hidden_dim=cfg.decoder_hidden_dim,
-                        decoder_dropout=cfg.decoder_dropout, sk_residual=cfg.sk_residual).to(args.device)
+                        decoder_dropout=cfg.decoder_dropout, sk_residual=cfg.sk_residual,
+                        mmfi_stage3=cfg.mmfi_stage3, temporal_dilations=cfg.temporal_dilations,
+                        skeleton_joint_dim=cfg.skeleton_joint_dim,
+                        skeleton_num_layers=cfg.skeleton_num_layers).to(args.device)
     src = bundle.full_splits['train'] if (cfg.frame_level_train and getattr(bundle, 'full_splits', None)) else bundle.train
     samples = [src[i] for i in range(min(cfg.batch_size, 2))]
     x = torch.stack([s['input_wifi-csi'] for s in samples]).to(args.device)
@@ -482,7 +583,8 @@ def preflight_model(args, variant, bundle):
                                   aux_confidence_weighting=cfg.aux_confidence_weighting,
                                   lambda_rel=cfg.lambda_rel,
                                   primary_loss=cfg.primary_loss, primary_eps=cfg.primary_eps,
-                                  primary_conf_floor=cfg.primary_conf_floor).to(args.device)
+                                  primary_conf_floor=cfg.primary_conf_floor,
+                                  lambda_bvec=cfg.lambda_bvec).to(args.device)
     grad_balance = None
     if kinematic:
         conf = gt[..., 2] if bundle.target_format == 'xy_conf' else None
@@ -514,7 +616,9 @@ def preflight_model(args, variant, bundle):
         'temporal_block': cfg.temporal_block, 'frame_level_train': cfg.frame_level_train,
         'primary_loss': cfg.primary_loss, 'primary_conf_floor': cfg.primary_conf_floor,
         'aux_loss_type': cfg.aux_loss_type, 'aux_beta': cfg.aux_beta, 'aux_confidence_weighting': cfg.aux_confidence_weighting,
-        'lambdas': {'bone': cfg.lambda_bone, 'smooth': cfg.lambda_smooth, 'sym': cfg.lambda_sym, 'rel': cfg.lambda_rel},
+        'lambdas': {'bone': cfg.lambda_bone, 'bvec': cfg.lambda_bvec, 'smooth': cfg.lambda_smooth, 'sym': cfg.lambda_sym, 'rel': cfg.lambda_rel},
+        'mmfi_stage3': cfg.mmfi_stage3, 'temporal_dilations': list(cfg.temporal_dilations) if cfg.temporal_dilations else None,
+        'skeleton_joint_dim': cfg.skeleton_joint_dim, 'skeleton_num_layers': cfg.skeleton_num_layers,
         'loss': float(loss.detach()), 'components': {k: float(v.detach()) for k, v in parts.items()},
         'grad_balance_at_pred': grad_balance, 'decoder_health': decoder_health,
         'params': param_counts['registered_params'], **param_counts,
@@ -544,18 +648,25 @@ def compare(suite):
                 if k in ('best_epoch', 'best_score', 'evaluated_epoch', 'selection_policy', 'evaluation_split',
                          'model_arch', 'active_params', 'registered_params'):
                     continue
-                if k == 'att_wipose_test_split50' and isinstance(v, dict):
-                    for sk in ('MPJPE_xy_px', 'PA_MPJPE_xy_px', 'PCK5', 'PCK10', 'PCK20', 'PCK50',
-                               'R.Wrist_PCK20', 'R.Wrist_PCK50', 'L.Wrist_PCK20', 'L.Wrist_PCK50', 'evaluated_frames'):
+                if k in ('att_wipose_test_split50', 'att_mmfi_test_split50') and isinstance(v, dict):
+                    for sk in ('MPJPE_xy_px', 'PA_MPJPE_xy_px', 'MPJPE_xy_mm', 'PA_MPJPE_xy_mm',
+                               'MPJPE_xyz_mm', 'PA_MPJPE_xyz_mm',
+                               'PCK5', 'PCK10', 'PCK20', 'PCK50',
+                               'R.Wrist_PCK20', 'R.Wrist_PCK50', 'L.Wrist_PCK20', 'L.Wrist_PCK50',
+                               'R.Hand_PCK20', 'R.Hand_PCK50', 'L.Hand_PCK20', 'L.Hand_PCK50',
+                               'evaluated_frames'):
                         if sk in v:
                             flat_metrics['split50_' + sk] = v[sk]
                 elif not isinstance(v, (dict, list)):
                     flat_metrics[k] = v
             rows.append({'variant': variant, 'model_arch': meta.get('model_arch', 'sthpe'), 'seed': seed, 'dataset': config['dataset'], 'evaluation_split': split,
                 'wipose_split': config.get('wipose_split', 'group_70_30'),
+                'mmfi_protocol': config.get('mmfi_protocol'),
+                'mmfi_split': config.get('mmfi_split'),
                 'active_params': metrics.get('active_params', meta.get('active_params')),
                 'registered_params': metrics.get('registered_params', meta.get('registered_params')),
                 'dsk_layout': meta.get('dsk_layout'), 'sk_residual': meta.get('sk_residual', False),
+                'mmfi_stage3': meta.get('mmfi_stage3', False),
                 'decoder_type': meta.get('decoder_type'),
                 'decoder_activation': meta.get('decoder_activation'),
                 'temporal_block': meta.get('temporal_block'),
@@ -614,9 +725,10 @@ def main(argv=None):
         if len(args.variants) == 1 and args.variants[0] in VARIANT_PRESETS[args.dataset]:
             args.variants = list(VARIANT_PRESETS[args.dataset][args.variants[0]])
         stamp = datetime.now(timezone(timedelta(hours=7))).strftime('%Y%m%d_%H%M%S_%f')
-        suite = args.output/f'{args.mode}_{args.dataset}_{args.stage}_{stamp}'
+        split_tag = f'_{args.mmfi_split}' if (args.dataset == 'mmfi' and getattr(args, 'mmfi_split', None)) else ''
+        suite = args.output/f'{args.mode}_{args.dataset}{split_tag}_{args.stage}_{stamp}'
     if any(v not in VARIANTS[args.dataset] for v in args.variants) or len(set(args.variants)) != len(args.variants):
-        parser.error('Unknown or repeated variant; use --variants official_v8, sota_wipose, sota_mmfi, sota_all, compare_v8, ablation_v8, compare_v7, ablation_v7, or all')
+        parser.error('Unknown or repeated variant; use --variants official_mmfi, official_v8, sota_wipose, sota_mmfi, sota_all, compare_mmfi, ablation_mmfi, compare_v8, ablation_v8, compare_v7, ablation_v7, or all')
     if not args.seeds or len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         parser.error('Distinct nonnegative seeds required')
     if args.mode == 'pilot' and args.stage == 'final':
@@ -629,9 +741,10 @@ def main(argv=None):
         parser.error('MM-Fi ZIP workers need mmap cache; otherwise use --workers 0')
     if min(args.window, args.batch_size, args.eval_batch_size, args.epochs, args.cpu_threads, args.checkpoint_every, args.log_every, args.parameter_check_every, args.decoder_hidden_dim) < 1 or args.window < 2:
         parser.error('Positive counts and window>=2 required')
-    numeric = [args.lr, args.momentum, args.weight_decay, args.grad_clip, args.lambda_bone, args.lambda_smooth,
-               args.lambda_sym, args.lambda_rel, args.validation_fraction, args.decoder_negative_slope,
-               args.decoder_dropout, args.aux_beta, args.primary_eps, args.primary_conf_floor]
+    numeric = [args.lr, args.momentum, args.weight_decay, args.grad_clip, args.lambda_bone,
+               getattr(args, 'lambda_bvec', 0.0) or 0.0,
+               args.lambda_smooth, args.lambda_sym, args.lambda_rel, args.validation_fraction,
+               args.decoder_negative_slope, args.decoder_dropout, args.aux_beta, args.primary_eps, args.primary_conf_floor]
     if (not all(math.isfinite(v) and v >= 0 for v in numeric) or args.lr <= 0 or not 0 < args.validation_fraction < 1
             or not 0 < args.decoder_negative_slope < 1 or not 0 <= args.decoder_dropout < 1 or args.aux_beta <= 0
             or args.primary_eps <= 0 or not 0.0 <= args.primary_conf_floor <= 1.0):
@@ -664,18 +777,20 @@ def main(argv=None):
                             packages[name] = None
                     atomic_json(suite/'environment.json', {'python': sys.version, 'platform': platform.platform(),
                         'packages': packages, 'gpu': torch.cuda.get_device_name() if torch.cuda.is_available() else None})
-                    atomic_json(suite/'protocol.json', {'version': 8, 'recipe': args.recipe,
+                    atomic_json(suite/'protocol.json', {'version': 9 if args.recipe == 'mmfi' else 8, 'recipe': args.recipe,
                         'wipose_split': getattr(args, 'wipose_split', 'group_70_30'),
+                        'mmfi_protocol': getattr(args, 'mmfi_protocol', None),
+                        'mmfi_split': getattr(args, 'mmfi_split', None),
                         'eval_coverage': args.eval_coverage,
                         'train_window_sampling': args.train_window_sampling,
-                        'main_comparison': 'official_v8 (original_paper_exact, original_fair_64, v8_mse, v8_full) or compare_v8/compare_v7',
-                        'fairness': 'original_paper_exact reproduces att_wipose.py verbatim; original_fair_64 gives unchanged HPE-Li 64 independent shuffled frames + warmup_cosine; v8_mse isolates pure architecture under plain MSE; v8_full adds Charbonnier-MPJPE + KinematicPoseLoss. All evaluated on the exact same 100.00% Test frames and att_wipose test_split50.',
-                        'training_recipe': f'{args.optimizer}(lr={args.lr}, wd={args.weight_decay}), schedule={args.schedule} (lr_warmup={args.lr_warmup_epochs}), epochs={args.epochs}, batch_windows={args.batch_size} ({args.batch_size*args.window} frames/step), grad_clip={args.grad_clip}, csi_aug={args.csi_aug}',
-                        'dsk': 'original controls keep legacy DSK; v8 uses Corrected Residual DSK (reusing SKUnit.shortcut without editing SKNet.py)',
-                        'decoder': f'original keeps unchanged 32-dim ReLU+BN regression; v8 uses WideStabilizedDecoder v8 (hidden={args.decoder_hidden_dim}, LN, LeakyReLU, Pre-LN TemporalSelfAttention, replicate PoseEmbeddingRefiner, anatomical SkeletonCouplingHead)',
-                        'temporal_block': 'v8 uses frequency-preserving PoseSubcarrierTCNv8 (Conv2d on [B,C,F,W], replicate padding) + TemporalSelfAttention + PoseEmbeddingRefiner',
-                        'loss': f'v8_full uses {args.primary_loss}(eps={args.primary_eps}, conf_floor={args.primary_conf_floor}) + {args.aux_loss_type} aux (bone={args.lambda_bone}, smooth={args.lambda_smooth}, sym={args.lambda_sym}, rel={args.lambda_rel}, warmup={args.warmup_epochs})',
-                        'selection': 'fixed final epoch (except original_paper_exact verbatim att_wipose_val50)' if args.stage == 'final' else 'common XY validation MPJPE by default; test untouched',
+                        'main_comparison': 'official_mmfi (original_paper_exact, original_xyz_fair_64, mmfi_mse, mmfi_full) or official_v8',
+                        'fairness': 'original_paper_exact reproduces upstream main.py / att_wipose.py verbatim; original_xyz_fair_64 / original_fair_64 gives unchanged HPE-Li 64 independent shuffled frames + warmup_cosine; mmfi_mse / v8_mse isolates pure architecture under plain MSE; mmfi_full / v8_full adds Charbonnier-MPJPE + KinematicPoseLoss (with 3D directed bone-vector L_bvec on MM-Fi). All evaluated on 100.00% Test frames and paper test_split50.',
+                        'training_recipe': f'{args.optimizer}(lr={args.lr}, wd={args.weight_decay}), schedule={args.schedule} (lr_warmup={args.lr_warmup_epochs}), epochs={args.epochs}, window={args.window}, batch_windows={args.batch_size} ({args.batch_size*args.window} frames/step), grad_clip={args.grad_clip}, csi_aug={args.csi_aug}',
+                        'dsk': 'original controls keep legacy DSK; proposed uses Corrected Residual DSK (plus clean Stage-3 ResidualDSKStage + IntraFrameCSIAggregator on MM-Fi without editing upstream files)',
+                        'decoder': f'original keeps unchanged 32-dim ReLU+BN regression; proposed uses WideStabilizedDecoder v8 (hidden={args.decoder_hidden_dim}, LN, LeakyReLU, Pre-LN TemporalSelfAttention, replicate PoseEmbeddingRefiner, anatomical SkeletonCouplingHead GCN)',
+                        'temporal_block': 'proposed uses frequency-preserving PoseSubcarrierTCNv8 (Conv2d on [B,C,F,W], replicate padding) + TemporalSelfAttention + PoseEmbeddingRefiner',
+                        'loss': f'full uses {args.primary_loss}(eps={args.primary_eps}, conf_floor={args.primary_conf_floor}) + {args.aux_loss_type} aux (bone={args.lambda_bone}, bvec={args.lambda_bvec}, smooth={args.lambda_smooth}, sym={args.lambda_sym}, rel={args.lambda_rel}, warmup={args.warmup_epochs})',
+                        'selection': 'fixed final epoch (except original_paper_exact verbatim val50)' if args.stage == 'final' else 'common XY validation MPJPE by default; test untouched',
                         'units': 'WiPose scaled pixels, XY; MM-Fi labels explicitly converted to metres, XYZ',
                         'claims': 'No accuracy improvement claimed before controlled real-data experiments.'})
                 bundle = proposal_bundle(args)

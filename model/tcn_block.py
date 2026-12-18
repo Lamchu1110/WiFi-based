@@ -195,6 +195,105 @@ class TemporalSelfAttentionBlock(nn.Module):
         return x + delta
 
 
+class ResidualDSKStage(nn.Module):
+    """Clean 3-branch aligned Residual DSKNet stage for MM-Fi high-subcarrier CSI [N, C, F, T].
+
+    Fixes legacy SKNet view misalignment with explicit [B, M, C, F, T] stacking,
+    uses grouped multi-dilation (d=1, 2, 3) convolutions to span 114 OFDM subcarriers
+    compactly, activates the residual 1x1 shortcut, and contains zero unused layers.
+    """
+    def __init__(self, in_channels, out_channels, dim1, M=3, groups=4, r=4):
+        super().__init__()
+        if in_channels < 1 or out_channels < 1 or dim1 < 1 or M < 1 or groups < 1:
+            raise ValueError("ResidualDSKStage requires positive dimensions")
+        if out_channels % groups != 0:
+            raise ValueError("out_channels must be divisible by groups")
+        self.dim1 = int(dim1)
+        self.M = int(M)
+        self.out_channels = int(out_channels)
+        self.conv1 = nn.Sequential(
+            nn.Conv2d(in_channels, out_channels, kernel_size=1, stride=1, bias=False),
+            nn.BatchNorm2d(out_channels),
+            nn.ReLU(inplace=True),
+        )
+        self.branches = nn.ModuleList([
+            nn.Sequential(
+                nn.Conv2d(
+                    out_channels, out_channels, kernel_size=3, stride=1,
+                    padding=1 + i, dilation=1 + i, groups=groups, bias=False,
+                ),
+                nn.BatchNorm2d(out_channels),
+                nn.ReLU(inplace=True),
+            )
+            for i in range(self.M)
+        ])
+        d = max(int(out_channels // r), 32)
+        self.fc = nn.Sequential(
+            nn.Conv1d(out_channels, d, kernel_size=1, stride=1, bias=False),
+            nn.BatchNorm1d(d),
+            nn.ReLU(inplace=True),
+        )
+        self.fcs = nn.ModuleList([
+            nn.Conv1d(d, out_channels, kernel_size=1, stride=1) for _ in range(self.M)
+        ])
+        self.softmax = nn.Softmax(dim=1)
+        self.post_bn = nn.BatchNorm2d(out_channels)
+        if in_channels == out_channels:
+            self.shortcut = nn.Identity()
+        else:
+            self.shortcut = nn.Sequential(
+                nn.Conv2d(in_channels, out_channels, kernel_size=1, stride=1, bias=False),
+                nn.BatchNorm2d(out_channels),
+            )
+        self.relu = nn.ReLU(inplace=True)
+
+    def forward(self, x):
+        residual = self.shortcut(x)
+        h = self.conv1(x)
+        feats = torch.stack([branch(h) for branch in self.branches], dim=1)  # [N, M, C, F, T]
+        if feats.shape[3] != self.dim1:
+            raise ValueError(f"ResidualDSKStage frequency axis: expected {self.dim1}, got {feats.shape[3]}")
+        summed = feats.sum(dim=1)  # [N, C, F, T]
+        encoded = self.fc(summed.mean(dim=3))  # [N, d, F]
+        attn = torch.stack([head(encoded) for head in self.fcs], dim=1).unsqueeze(-1)  # [N, M, C, F, 1]
+        fused = (feats * self.softmax(attn)).sum(dim=1)
+        return self.relu(self.post_bn(fused) + residual)
+
+
+class IntraFrameCSIAggregator(nn.Module):
+    """Micro-Doppler intra-frame CSI conv + learned attention pooling along T -> 1.
+
+    Operates on [N, C, F, T] (e.g. T=5 after Stage 1 pool on MM-Fi 10-packet CSI).
+    Zero-initialized residual temporal refinement and zero-initialized attention logits
+    guarantee exact equivalence to mean(dim=-1) at step 0 while learning micro-Doppler
+    packet weighting without collapsing frequency resolution F.
+    """
+    def __init__(self, channels):
+        super().__init__()
+        if channels < 1:
+            raise ValueError("channels must be positive")
+        self.dw_time = nn.Conv2d(
+            channels, channels, kernel_size=(1, 3), padding=(0, 1),
+            groups=channels, padding_mode='replicate', bias=False,
+        )
+        self.pw_time = nn.Conv2d(channels, channels, kernel_size=1, bias=False)
+        self.norm = nn.GroupNorm(_group_norm_groups(channels), channels)
+        self.act = nn.GELU()
+        self.out_proj = nn.Conv2d(channels, channels, kernel_size=1)
+        self.attn_logits = nn.Conv2d(channels, 1, kernel_size=1)
+        nn.init.zeros_(self.out_proj.weight)
+        nn.init.zeros_(self.out_proj.bias)
+        nn.init.zeros_(self.attn_logits.weight)
+        nn.init.zeros_(self.attn_logits.bias)
+
+    def forward(self, x):
+        if x.ndim != 4 or x.shape[-1] < 1:
+            raise ValueError("IntraFrameCSIAggregator requires [N, C, F, T] with T>=1")
+        h = x + self.out_proj(self.act(self.norm(self.pw_time(self.dw_time(x)))))
+        weights = torch.softmax(self.attn_logits(h), dim=-1)  # [N, 1, F, T]
+        return (h * weights).sum(dim=-1, keepdim=True)  # [N, C, F, 1]
+
+
 class ShortGatedTCN(nn.Module):
     """CSI temporal adapter on [B,C,F,T], preserving frequency positions.
 

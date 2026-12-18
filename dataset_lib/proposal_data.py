@@ -15,7 +15,7 @@ import yaml
 from sklearn.model_selection import train_test_split
 from torch.utils.data import ConcatDataset, Dataset, Subset
 
-from .training_data import Bundle, MMFiFrames, MMFiStore, digest, file_digest
+from .training_data import Bundle, MMFiFrames, MMFiStore, decode_mmfi_config, digest, file_digest
 from utils.runtime import RunLock, atomic_json, replace_with_retry
 from wipose.wipose_dataset import WiPoseDataset, MEAN, STD
 from wipose.paper_data import CachedWiPose
@@ -73,7 +73,6 @@ class WiPoseSequenceFrames(Dataset):
 
 class MMFiSequenceFrames(Dataset):
     def __init__(self, args):
-        from .mmfi import decode_config
         if not args.mmfi_label_unit:
             raise ValueError('MM-Fi requires explicit --mmfi-label-unit m or mm after inspecting annotation units')
         config = yaml.safe_load(args.config.read_text(encoding='utf-8'))
@@ -85,18 +84,52 @@ class MMFiSequenceFrames(Dataset):
             raise ValueError('Expected MM-Fi frame/wifi-csi configuration')
         self.mmfi_protocol = config['protocol']
         self.mmfi_split = config['split_to_use']
-        forms = decode_config(config)
-        store = MMFiStore(args.dataset_root,args.dataset_zip)
-        parts = [MMFiFrames(store,forms[name]['data_form']) for name in ('train_dataset','val_dataset')]
-        if set(parts[0].groups)&set(parts[1].groups):
+        forms = decode_mmfi_config(config)
+        train_form = forms['train_dataset']['data_form']
+        val_form = forms['val_dataset']['data_form']
+
+        def _form_groups(form):
+            groups = set()
+            for subject, actions in form.items():
+                num = int(subject[1:])
+                scene = f'E{(num - 1) // 10 + 1:02d}'
+                for action in actions:
+                    groups.add(f'{scene}/{subject}/{action}')
+            return groups
+
+        train_groups = _form_groups(train_form)
+        test_groups = _form_groups(val_form)
+        if train_groups & test_groups:
             raise ValueError('MM-Fi config overlaps train and heldout sequences')
+
+        # Build ONE canonical unified sequence table sorted by (subject, action, frame) so
+        # random_split (P3-S1) and cross_subject_split (P3-S2) share the EXACT SAME 4.4 GB mmap cache!
+        merged_form = defaultdict(set)
+        for form in (train_form, val_form):
+            for subject, actions in form.items():
+                merged_form[subject].update(actions)
+        merged_form = {subj: sorted(acts) for subj, acts in sorted(merged_form.items())}
+
+        store = MMFiStore(args.dataset_root, args.dataset_zip)
+        unified = MMFiFrames(store, merged_form)
         if args.mmfi_label_unit == 'mm':
-            for part in parts:
-                part.labels = {k:v*.001 for k,v in part.labels.items()}
-        self.raw = ConcatDataset(parts)
-        self.records = [(g,f,f'{g}/frame{f+1:03d}') for p in parts for g,f,_ in p.records]
-        self.outer_train, self.test = sorted(parts[0].groups),sorted(parts[1].groups)
-        self.signature = digest([parts[0].signatures,parts[1].signatures,config,args.mmfi_label_unit])
+            unified.labels = {k: v * .001 for k, v in unified.labels.items()}
+        # Physical-unit sanity guard: catches accidental 1000x mm-vs-m unit mismatch before GPU training.
+        if unified.labels:
+            first_gt = next(iter(unified.labels.values()))
+            med_height = float(torch.linalg.vector_norm(first_gt[:, 10] - first_gt[:, 0], dim=-1).median())
+            if not (0.02 <= med_height <= 10.0):
+                raise ValueError(
+                    f'MM-Fi label unit mismatch? Median Pelvis(0)->Head(10) distance is {med_height:.4f} m '
+                    f'under --mmfi-label-unit {args.mmfi_label_unit} (expected ~0.5-1.0 m).'
+                )
+        self.raw = unified
+        self.records = [(g, f, f'{g}/frame{f+1:03d}') for g, f, _ in unified.records]
+        self.outer_train = sorted(train_groups)
+        self.test = sorted(test_groups)
+        # Split-invariant cache signature enables zero-duplication mmap reuse across P3-S1 and P3-S2.
+        self.cache_signature = digest(['mmfi_canonical_cache_v1', unified.signatures, args.mmfi_label_unit])
+        self.signature = digest([unified.signatures, self.outer_train, self.test, config, args.mmfi_label_unit])
         self.order_source = 'MM-Fi scene/subject/action + frame index matched to ground_truth.npy'
 
     def __len__(self):
@@ -244,7 +277,8 @@ def proposal_bundle(args):
     train_window_sampling = getattr(args, 'train_window_sampling', None) or 'fixed'
     variants = list(getattr(args, 'variants', []) or [])
     has_frame_variants = any(
-        v in ('original_paper_exact', 'original_fair_64', 'basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose')
+        v in ('original_paper_exact', 'original_fair_64', 'original_xyz_fair_64',
+              'basic_cnn', 'metafi_pp', 'perunet', 'sknet_trans', 'dt_pose')
         for v in variants
     )
     if args.dataset == 'wipose':
@@ -340,7 +374,8 @@ def proposal_bundle(args):
             indices = sorted({i for k in active if full_splits[k] is not None for i in full_splits[k].indices})
         else:
             indices = sorted({i for k in active for w in sets[k].windows for i in w})
-        cached,remap = cache_frames(raw,indices,args.cache_dir,raw.signature)
+        cache_sig = getattr(raw, 'cache_signature', raw.signature)
+        cached,remap = cache_frames(raw,indices,args.cache_dir,cache_sig)
         for name in active:
             sets[name].windows = [tuple(remap[i] for i in w) for w in sets[name].windows]
             sets[name].fixed_windows = [tuple(remap[i] for i in w) for w in sets[name].fixed_windows]
@@ -353,8 +388,12 @@ def proposal_bundle(args):
                     signature,split,args.window,unit)
     bundle.full_splits = full_splits
     bundle.att_wipose_split50 = None
-    if args.dataset == 'wipose' and wipose_split == 'official' and full_splits['test'] is not None and len(full_splits['test']) >= 2:
-        # Exact 50/50 split of Test/ matching att_wipose.py (random_state=41) on deterministic file order.
+    want_split50 = (
+        full_splits['test'] is not None and len(full_splits['test']) >= 2
+        and ((args.dataset == 'wipose' and wipose_split == 'official') or args.dataset == 'mmfi')
+    )
+    if want_split50:
+        # Exact 50/50 split of Test matching upstream att_wipose.py / main.py (random_state=41).
         val50, test50 = train_test_split(np.arange(len(full_splits['test'])), test_size=0.5, random_state=41)
         bundle.att_wipose_split50 = {'val_indices': sorted(int(i) for i in val50),
                                      'test_indices': sorted(int(i) for i in test50)}
